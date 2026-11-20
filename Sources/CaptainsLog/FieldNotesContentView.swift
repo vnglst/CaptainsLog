@@ -1248,6 +1248,8 @@ private struct FieldNotesSettingsView: View {
     @CLState private var showThirdPartyNotices = false
     @CLState private var modelUsage: [ModelStorage.Usage] = []
     @CLState private var storageMessage = ""
+    @CLState private var activeEngine: TranscriptionEngine?
+    @CLState private var modelList: [ModelStorage.Model] = []
 
     var body: some View {
         @Bindable var state = appState
@@ -1317,7 +1319,7 @@ private struct FieldNotesSettingsView: View {
                 }
 
                 section("Models") {
-                    ForEach(ModelStorage.Model.allCases) { model in
+                    ForEach(modelList) { model in
                         let usage = modelUsage.first { $0.model == model }
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -1327,10 +1329,13 @@ private struct FieldNotesSettingsView: View {
                                     : "Not downloaded" } ?? "Checking disk usage…")
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            if let engine = model.engine, engine.voxtral != nil {
+                                speechModelControls(engine, installed: usage?.installed == true)
+                            }
                         }
                         .frame(height: 52)
                     }
-                    helper("Missing speech and text models download automatically at startup. Smart search downloads its model on first use.")
+                    helper("Voxtral Small is the most accurate and needs 32 GB of memory; Voxtral Mini works on 16 GB Macs. Missing models download automatically. Smart search downloads its model on first use.")
                     helper(storageMessage)
                         .lineLimit(2)
                         .frame(height: 36, alignment: .topLeading)
@@ -1360,9 +1365,41 @@ private struct FieldNotesSettingsView: View {
         .task(id: appState.models.modelsReady) { await refreshModelUsage() }
     }
 
+    @ViewBuilder
+    private func speechModelControls(_ engine: TranscriptionEngine, installed: Bool) -> some View {
+        if engine == activeEngine {
+            helper("In use")
+        } else {
+            HStack(spacing: 8) {
+                FieldNotesButton(title: installed ? "Use" : "Download and use", kind: .secondary) {
+                    storageMessage = ""
+                    do {
+                        try appState.useTranscriptionEngine(engine)
+                        activeEngine = engine
+                    } catch { storageMessage = error.localizedDescription }
+                    Task { await refreshModelUsage() }
+                }
+                if installed {
+                    FieldNotesButton(title: "Delete", kind: .secondary) {
+                        do {
+                            try appState.deleteSpeechModel(engine)
+                            storageMessage = "\(engine.voxtral?.label ?? "Model") moved to the Trash."
+                        } catch { storageMessage = error.localizedDescription }
+                        Task { await refreshModelUsage() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads the config once off the main thread for the model list, the active engine and disk usage.
     private func refreshModelUsage() async {
         do {
-            modelUsage = try await Task.detached(priority: .utility) { try ModelStorage.usage() }.value
+            let snapshot = try await Task.detached(priority: .utility) { () -> ([ModelStorage.Model], TranscriptionEngine, [ModelStorage.Usage]) in
+                let config = CaptainsLogConfig.load()
+                return (ModelStorage.models(config: config), TranscriptionEngine.current(config: config), try ModelStorage.usage(config: config))
+            }.value
+            (modelList, activeEngine, modelUsage) = snapshot
         } catch { storageMessage = error.localizedDescription }
     }
 
@@ -1493,7 +1530,9 @@ private struct ThirdPartyNoticesView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: FieldNotes.Spacing.l) {
                     notice("Open-source software", "CaptainsLog includes Swift packages, sqlite-vec, llama.cpp, and LLVM OpenMP. Their license texts are bundled with the app.", url: "https://github.com/ggml-org/llama.cpp")
-                    notice("Whisper Large-v2 · Apache-2.0", "Downloaded separately; model weights are not included in the app archive.", url: "https://huggingface.co/openai/whisper-large-v2")
+                    notice("Voxtral Small 24B · Apache-2.0", "Downloaded separately; this MLX 4-bit build is a community conversion of Mistral's Voxtral model.", url: "https://huggingface.co/MarkusKaemmerer/Voxtral-Small-24B-2507-4bit-dense-encoder")
+                    notice("Voxtral Mini 3B · Apache-2.0", "Downloaded separately; this MLX 8-bit build is a community conversion of Mistral's Voxtral model.", url: "https://huggingface.co/MarkusKaemmerer/Voxtral-Mini-3B-2507-8bit-dense-encoder")
+                    notice("Whisper Large-v2 · Apache-2.0", "Optional fallback; downloaded separately; model weights are not included in the app archive.", url: "https://huggingface.co/openai/whisper-large-v2")
                     notice("Qwen 3.5 9B GGUF · Apache-2.0", "Downloaded separately; this GGUF is a community conversion of the Qwen model.", url: "https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF")
                     notice("multilingual-e5-small GGUF · MIT", "Downloaded separately; this Q8_0 GGUF is a community conversion of the E5 model.", url: "https://huggingface.co/TwinSunsLLC/multilingual-e5-small-gguf")
                     notice("Evaluation examples", "The test corpus includes unofficial Star Trek fan-created examples and readings from published literary works. The respective rights remain with their owners. CaptainsLog is unaffiliated with Star Trek rights holders.", url: "https://github.com/vnglst/CaptainsLog/blob/main/THIRD-PARTY-NOTICES.md")

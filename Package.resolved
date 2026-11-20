@@ -1,5 +1,5 @@
 {
-  "originHash" : "07772eb83a6626abf934f4db9f9fb188eb66672fdfb711dedece1e4cc418c2ba",
+  "originHash" : "8df149908f05d30ef36a62c3afda70def93a14515eb2ee1ac961af879733970d",
   "pins" : [
     {
       "identity" : "argmax-oss-swift",
@@ -62,6 +62,15 @@
       "state" : {
         "revision" : "1e4d0dc69f7ec1277131fb3853808229c5991825",
         "version" : "2.5.2"
+      }
+    },
+    {
+      "identity" : "swift-numerics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-numerics",
+      "state" : {
+        "revision" : "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
+        "version" : "1.1.1"
       }
     },
     {

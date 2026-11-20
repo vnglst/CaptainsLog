@@ -4973,6 +4973,46 @@ func runTests() async {
         try expect(FileManager.default.fileExists(atPath: outside.path), "Recovery must not remove a bundle outside the temporary cache")
     }
 
+    test("Voxtral: corrected words come from the right side of the spelling list") {
+        let list = "Geordie La Forge → Geordi La Forge\nWarf → Worf\n\n- holodek -> holodeck\nKhazad-dûm\nwarf → worf"
+        try expect(VoxtralTranscriber.correctedWords(list) == ["Geordi La Forge", "Worf", "holodeck", "Khazad-dûm"])
+        try expect(VoxtralTranscriber.correctedWords(nil).isEmpty)
+    }
+
+    test("Voxtral: instruction names the language and the corrected words") {
+        try expect(VoxtralTranscriber.instruction(language: "Dutch", names: ["Worf"])
+            == "Transcribe this audio verbatim in Dutch. Output only the transcript, with punctuation. Names and terms that may occur; spell them exactly like this: Worf.")
+        try expect(VoxtralTranscriber.instruction(language: nil, names: []).contains("Do not translate."))
+        try expect(VoxtralTranscriber.languageName(forCode: "nl") == "Dutch")
+        try expect(VoxtralTranscriber.languageName(forCode: "en-US") == "English")
+    }
+
+    test("Voxtral: long audio splits near five minutes at the quietest point") {
+        let rate = VoxtralAudio.sampleRate
+        var samples = [Float](repeating: 0.5, count: 12 * 60 * rate)
+        for i in (296 * rate)..<(297 * rate) { samples[i] = 0 }   // silence just before the first target
+        let ranges = VoxtralTranscriber.chunkRanges(samples)
+        try expect(ranges.count == 3, "12 minutes should give three chunks, got \(ranges.count)")
+        try expect(ranges.first?.lowerBound == 0 && ranges.last?.upperBound == samples.count)
+        try expect(zip(ranges, ranges.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound }, "chunks must be contiguous")
+        try expect((296 * rate...297 * rate).contains(ranges[0].upperBound), "first cut should fall in the silence")
+        try expect(VoxtralTranscriber.chunkRanges([Float](repeating: 0, count: 60 * rate)).count == 1)
+        // Silence just before the end must not produce a near-empty final chunk.
+        var tail = [Float](repeating: 0.5, count: 316 * rate)
+        for i in (314 * rate)..<(315 * rate) { tail[i] = 0 }
+        let tailRanges = VoxtralTranscriber.chunkRanges(tail)
+        try expect(tailRanges.allSatisfy { $0.count >= 30 * rate }, "every chunk must be at least 30 s, got \(tailRanges.map { $0.count / rate })")
+    }
+
+    test("Transcription engine: Voxtral Small by default, Whisper keeps early transcription") {
+        try expect(TranscriptionEngine.current(config: CaptainsLogConfig(), physicalMemory: 32 * 1_073_741_824) == .voxtralSmall)
+        try expect(TranscriptionEngine.current(config: CaptainsLogConfig(), physicalMemory: 16 * 1_073_741_824) == .voxtralMini)
+        try expect(TranscriptionEngine.voxtralMini.voxtral == VoxtralTranscriber.mini && TranscriptionEngine.whisper.voxtral == nil)
+        var whisper = CaptainsLogConfig(); whisper.transcriptionEngine = "whisper"
+        try expect(TranscriptionEngine.current(config: whisper) == .whisper)
+        try expect(!TranscriptionEngine.voxtralSmall.supportsEarlyTranscription && TranscriptionEngine.whisper.supportsEarlyTranscription)
+    }
+
     test("LLM prompt responsiveness: CLI and app share one bounded Core default") {
         try expect(LLM.promptChunkSize(batchSize: 512) == 128)
         try expect(LLM.promptChunkSize(batchSize: 64) == 64)
@@ -6451,6 +6491,7 @@ func runTests() async {
             try Data(repeating: 3, count: 8192).write(to: file)
         }
         var config = original
+        config.transcriptionEngine = "whisper"
         config.whisperModel = "selected-whisper"
         config.whisperModelFolder = whisper.path
         config.qwenModelId = "selected-qwen"
@@ -6461,6 +6502,31 @@ func runTests() async {
         try expect(FileManager.default.fileExists(atPath: unrelated.path))
         try expect(FileManager.default.fileExists(atPath: otherModel.path))
         try expect(CaptainsLogConfig.load().qwenModelFolder == root.path)
+    }
+
+    test("ModelStorage: Settings lists the active speech model with its disk usage") {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var config = CaptainsLogConfig()
+        config.voxtralModelsDirectory = root.path
+        config.transcriptionEngine = "voxtral-small"
+        try expect(ModelStorage.models(config: config) == [.voxtralSmall, .voxtralMini, .qwen, .embeddings])
+        let missing = try ModelStorage.usage(config: config, embeddingURL: root.appendingPathComponent("e5.gguf"))
+        try expect(missing.prefix(2).allSatisfy { !$0.installed })
+        let mini = VoxtralTranscriber.modelFolder(VoxtralTranscriber.mini, config: config)
+        try FileManager.default.createDirectory(at: mini, withIntermediateDirectories: true)
+        for file in VoxtralTranscriber.mini.files { try Data(repeating: 1, count: 4096).write(to: mini.appendingPathComponent(file.name)) }
+        let usage = try ModelStorage.usage(config: config, embeddingURL: root.appendingPathComponent("e5.gguf"))
+        try expect(usage[0].installed == false && usage[1].installed && usage[1].bytes >= 4096 * Int64(VoxtralTranscriber.mini.files.count))
+        try expect(!VoxtralTranscriber.isDownloaded(VoxtralTranscriber.mini, config: config), "truncated files must not count as downloaded")
+        let index = VoxtralTranscriber.mini.files.first { $0.name == "params.json" }!
+        try Data(repeating: 1, count: Int(index.bytes)).write(to: mini.appendingPathComponent(index.name))
+        try expect(VoxtralTranscriber.isComplete(index, at: mini.appendingPathComponent(index.name)))
+        config.transcriptionEngine = "voxtral-mini"
+        do { try VoxtralTranscriber.delete(VoxtralTranscriber.mini, config: config); try expect(false, "the model in use must not be deleted") } catch {}
+        config.transcriptionEngine = "whisper"
+        try expect(ModelStorage.models(config: config).first == .whisper)
     }
 
     // MARK: - ModelManager Tests

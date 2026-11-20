@@ -41,7 +41,10 @@ struct RecorderOperations: Sendable {
     var makeEngine: @Sendable (AudioDevice?) throws -> any RecorderAudioEngine
     var makeWriter: @Sendable (URL, RecorderAudioFormat) throws -> any RecorderAudioWriter
     var waitForManualStop: @Sendable (TimeInterval?) async -> Void
-    var makeEarlyTranscription: @Sendable () -> RecordingTranscription? = { try? RecordingTranscription() }
+    // Voxtral transcribes after recording; only Whisper can work on finished chunks.
+    var makeEarlyTranscription: @Sendable () -> RecordingTranscription? = {
+        TranscriptionEngine.current().supportsEarlyTranscription ? try? RecordingTranscription() : nil
+    }
 }
 
 private final class RecorderErrorBox: @unchecked Sendable {

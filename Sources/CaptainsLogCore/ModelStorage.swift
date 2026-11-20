@@ -3,15 +3,33 @@ import Foundation
 /// Read-only model disk usage shared by Settings and the CLI.
 public enum ModelStorage {
     public enum Model: String, CaseIterable, Sendable, Identifiable {
-        case whisper, qwen, embeddings
+        case voxtralSmall, voxtralMini, whisper, qwen, embeddings
         public var id: String { rawValue }
         public var title: String {
             switch self {
+            case .voxtralSmall: "Voxtral Small · Speech to text"
+            case .voxtralMini: "Voxtral Mini · Speech to text"
             case .whisper: "Whisper · Speech to text"
             case .qwen: "Qwen · Text processing"
             case .embeddings: "E5 · Smart search"
             }
         }
+
+        /// The transcription engine this speech model provides, if any.
+        public var engine: TranscriptionEngine? {
+            switch self {
+            case .voxtralSmall: .voxtralSmall
+            case .voxtralMini: .voxtralMini
+            case .whisper: .whisper
+            case .qwen, .embeddings: nil
+            }
+        }
+    }
+
+    /// Both Voxtral models (to switch or delete) with Qwen and E5; Whisper only when it is selected.
+    public static func models(config: CaptainsLogConfig = CaptainsLogConfig.load()) -> [Model] {
+        let speech: [Model] = TranscriptionEngine.current(config: config) == .whisper ? [.whisper] : [.voxtralSmall, .voxtralMini]
+        return speech + [.qwen, .embeddings]
     }
 
     public struct Usage: Sendable, Identifiable {
@@ -25,6 +43,10 @@ public enum ModelStorage {
         for model: Model, config: CaptainsLogConfig, embeddingURL: URL
     ) -> [URL] {
         switch model {
+        case .voxtralSmall, .voxtralMini:
+            let spec = model == .voxtralSmall ? VoxtralTranscriber.small : VoxtralTranscriber.mini
+            let folder = VoxtralTranscriber.modelFolder(spec, config: config)
+            return spec.files.map { folder.appendingPathComponent($0.name) }
         case .whisper:
             guard let folder = config.whisperModelFolder, !folder.isEmpty else { return [] }
             let root = URL(fileURLWithPath: folder, isDirectory: true)
@@ -43,7 +65,7 @@ public enum ModelStorage {
         config: CaptainsLogConfig = CaptainsLogConfig.load(),
         embeddingURL: URL = E5EmbeddingModel.modelURL()
     ) throws -> [Usage] {
-        try Model.allCases.map { model in
+        try models(config: config).map { model in
             let files = targets(for: model, config: config, embeddingURL: embeddingURL)
                 .filter { FileManager.default.fileExists(atPath: $0.path) }
             return Usage(model: model, bytes: try files.reduce(0) { try $0 + diskSize($1) },

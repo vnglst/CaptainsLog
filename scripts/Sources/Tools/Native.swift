@@ -88,6 +88,7 @@ extension Tools {
         let executable = macos.appendingPathComponent("CaptainsLog"), cli = macos.appendingPathComponent("cl")
         try copy(products.appendingPathComponent("CaptainsLogApp"), executable); try copy(products.appendingPathComponent("cl"), cli)
         try bundleRuntime([products.path, app.path, executable.path, cli.path]); try checkRuntime([app.path])
+        try mlxMetallib([macos.path])
         if exists("Resources/AppIcon.icns") { try copy(path("Resources/AppIcon.icns"), resources.appendingPathComponent("AppIcon.icns")) }
         else { print("Warning: Resources/AppIcon.icns not found. Run make icons to generate.") }
         if exists("Resources/prompts") { try run(["ditto", path("Resources/prompts").path, resources.appendingPathComponent("prompts").path]) }

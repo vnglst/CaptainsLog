@@ -21,7 +21,8 @@ checks orchestration without inference.
 
 Each run isolates config/data under a new temporary run directory, pins the selected
 model files and snapshots fixtures. Model overrides use the `CAPTAINS_LOG_EVAL_`
-QWEN_FOLDER, QWEN_FILE, QWEN_LABEL, WHISPER_FOLDER and WHISPER_MODEL variables;
+QWEN_FOLDER, QWEN_FILE, QWEN_LABEL, TRANSCRIPTION_ENGINE (`voxtral-small` by default,
+`voxtral-mini` or `whisper`), VOXTRAL_MODELS_DIRECTORY, WHISPER_FOLDER and WHISPER_MODEL variables;
 `CAPTAINS_LOG_EVAL_RUN_DIR` selects a new run directory. Enrichment dates, times and
 seeds come from its case manifest; the pipeline and other stages retain their
 sampling defaults. Text cases reuse weights sequentially with fresh contexts and

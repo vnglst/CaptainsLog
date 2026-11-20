@@ -12,6 +12,9 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Transcribe with Voxtral instead of Whisper (ADR-031): it detects the language automatically and uses the corrected words from the spelling list, which makes names and Dutch transcripts more accurate. Macs with 32 GB use Voxtral Small (15 GB download); 16 GB Macs use Voxtral Mini (6 GB). Settings → Models switches between them and can move the unused model to the Trash. Whisper remains available through the `transcriptionEngine` setting.
+- Build MLX without Xcode by supplying Apple's verified, precompiled MLX GPU library (ADR-032).
+
 ## [0.9.0] - 2026-11-13
 
 - Report refused Trash moves, tolerate outputs already removed outside the app, and preserve log identity so deletion can be retried.

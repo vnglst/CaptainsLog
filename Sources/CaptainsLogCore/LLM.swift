@@ -80,7 +80,8 @@ public enum LLM {
             .map { directory.appendingPathComponent($0).path }
     }
 
-    private static func defaultModelsDirectory() -> URL {
+    /// The app's models folder, shared by the Qwen and Voxtral downloads.
+    static func defaultModelsDirectory() -> URL {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("CaptainsLog/models", isDirectory: true)

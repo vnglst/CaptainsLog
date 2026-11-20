@@ -44,6 +44,7 @@ help:
 
 build:
 	$(SWIFT) build -c "$(CONFIGURATION)" $(ARGS)
+	$(SWIFT) scripts/tooling.swift mlx-metallib "$$($(SWIFT) build -c "$(CONFIGURATION)" --show-bin-path)"
 
 run: dev
 
@@ -55,6 +56,7 @@ website:
 
 .build/debug/CaptainsLogApp: $(DEV_INPUTS)
 	$(SWIFT) build -c debug --product CaptainsLogApp
+	$(SWIFT) scripts/tooling.swift mlx-metallib "$$($(SWIFT) build -c debug --show-bin-path)"
 
 cli:
 	$(SWIFT) run -c "$(CONFIGURATION)" cl $(ARGS)

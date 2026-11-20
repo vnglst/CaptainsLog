@@ -180,9 +180,22 @@ final class Evaluator {
         result["transcribe"] = ["language": "auto-detect", "skip_special_tokens": true, "mel_compute": "cpuOnly", "audio_encoder_compute": "cpuAndNeuralEngine", "text_decoder_compute": "cpuAndNeuralEngine"] as EvalItem
         return result
     }
+    /// `voxtral-small` (default), `voxtral-mini` or `whisper`, from CAPTAINS_LOG_EVAL_TRANSCRIPTION_ENGINE.
+    func transcriptionEngine() -> String {
+        tools.environment["CAPTAINS_LOG_EVAL_TRANSCRIPTION_ENGINE"] ?? "voxtral-small"
+    }
+
+    func transcriptionLabel() -> String {
+        switch transcriptionEngine() {
+        case "whisper": tools.environment["CAPTAINS_LOG_EVAL_WHISPER_MODEL"] ?? "openai_whisper-large-v2"
+        case "voxtral-mini": "Voxtral-Mini-3B-8bit"
+        default: "Voxtral-Small-24B-4bit"
+        }
+    }
+
     func nameOutputs(_ items: inout [EvalItem], _ stamp: String) throws {
         for i in items.indices {
-            let stage = string(items[i], "stage"), label = stage == "transcribe" ? tools.environment["CAPTAINS_LOG_EVAL_WHISPER_MODEL"] ?? "openai_whisper-large-v2" : tools.environment["CAPTAINS_LOG_EVAL_QWEN_LABEL"] ?? "Qwen3.5-9B-Q4_K_M"
+            let stage = string(items[i], "stage"), label = stage == "transcribe" ? transcriptionLabel() : tools.environment["CAPTAINS_LOG_EVAL_QWEN_LABEL"] ?? "Qwen3.5-9B-Q4_K_M"
             try tools.require(tools.match("\\A[\\w.-]+\\z", label) != nil, "Model label must be a filename component")
             items[i]["output"] = tools.path("eval/suites/\(stage)/history/generated/\(stamp)_\(label)_\(string(items[i], "name")).\(stage == "categorize" ? "json" : "md")").path
             if items[i]["date"] == nil { items[i]["date"] = date }; if items[i]["recording_time"] == nil { items[i]["recording_time"] = time }
@@ -204,6 +217,21 @@ final class Evaluator {
             models["qwen"] = ["path": model.path, "bytes": (try tools.fm.attributesOfItem(atPath: model.path))[.size]!, "sha256": try tools.hash(model)]
         }
         if pipeline || stages.contains("transcribe") {
+            // Pin the engine so runs are reproducible and labelled with the model that actually ran.
+            config["transcriptionEngine"] = transcriptionEngine()
+        }
+        if (pipeline || stages.contains("transcribe")) && transcriptionEngine() != "whisper" {
+            let base = tools.environment["CAPTAINS_LOG_EVAL_VOXTRAL_MODELS_DIRECTORY"] ?? NSHomeDirectory() + "/Library/Application Support/CaptainsLog/models"
+            let folder = tools.path(base).appendingPathComponent(transcriptionEngine() == "voxtral-mini"
+                ? "voxtral-mini-3b-2507-8bit-dense-encoder" : "voxtral-small-24b-2507-4bit-dense-encoder")
+            try tools.require(tools.fm.fileExists(atPath: folder.appendingPathComponent("config.json").path), "Voxtral model folder missing: \(folder.path)")
+            config["voxtralModelsDirectory"] = tools.path(base).path
+            // Weights are pinned by revision at download; record sizes rather than hashing 6–15 GB per run.
+            models["voxtral"] = ["engine": transcriptionEngine(), "path": folder.path,
+                                 "file_bytes": Dictionary(uniqueKeysWithValues: tools.files(folder, recursive: false).map {
+                                     ($0.lastPathComponent, ((try? tools.fm.attributesOfItem(atPath: $0.path)[.size]) as? Int) ?? 0) })]
+        }
+        if (pipeline || stages.contains("transcribe")) && transcriptionEngine() == "whisper" {
             let model = tools.environment["CAPTAINS_LOG_EVAL_WHISPER_MODEL"] ?? "openai_whisper-large-v2"
             let folder = tools.path(tools.environment["CAPTAINS_LOG_EVAL_WHISPER_FOLDER"] ?? NSHomeDirectory() + "/Library/Caches/CaptainsLog/models/whisper/models/argmaxinc/whisperkit-coreml/\(model)").resolvingSymlinksInPath()
             var isDirectory: ObjCBool = false

@@ -67,11 +67,11 @@ Completed notes are plain Markdown files in `logs/` within your chosen data fold
 
 Settings lets you delete all intermediate results, finished logs and reprocessing backups while keeping original audio and settings. Return to Logs to process all unprocessed recordings with the current settings.
 
-Transcription uses Whisper Large-v2. Qwen 3.5 9B 4-bit cleans up and organizes the notes. Smart search uses multilingual-e5-small, downloaded on first use.
+Transcription uses Voxtral: Small (15 GB download, needs 32 GB of memory) on larger Macs and Mini (6 GB download) on 16 GB Macs. Settings → Models switches between them and moves the unused one to the Trash. Voxtral detects the language itself and uses the corrected words from your spelling list. Qwen 3.5 9B 4-bit cleans up and organizes the notes. Smart search uses multilingual-e5-small, downloaded on first use.
 
 ## Processing implementation
 
-The resumable pipeline records audio, transcribes it with WhisperKit/CoreML, cleans and categorizes the text, generates a filename, and adds searchable metadata.
+The resumable pipeline records audio, transcribes it with Voxtral through MLX (ADR-031), cleans and categorizes the text, generates a filename, and adds searchable metadata. Voxtral transcribes after recording, in chunks of about five minutes (two minutes with Mini, whose MLX memory is capped at 10 GB): it first detects the language from the opening, then transcribes each chunk with that language and the corrected words from the spelling list in its instruction. Setting `transcriptionEngine` to `whisper` in the config file restores WhisperKit/CoreML, including transcription during recording.
 
 Quit cancels active work and finalizes any recording. If a native model call cannot
 stop within two seconds, the app exits after the recording writer closes, preserving
@@ -84,7 +84,7 @@ latest saved stage when its turn starts. Reprocess immediately deletes derived o
 and queues fresh processing, including when models must download. A later Pause or
 Quit discards waiting processing but keeps the outputs deleted.
 
-Transcription uses Whisper Large-v2. Cleanup, categorization, filenames, and metadata use Qwen 3.5 9B 4-bit through llama.cpp. Semantic search downloads the multilingual-e5-small embedding model on first use.
+Transcription uses Voxtral Small 24B (MLX, 4-bit) or Voxtral Mini 3B (MLX, 8-bit), both with a BF16 audio encoder; `transcriptionEngine` (`voxtral-small`, `voxtral-mini`, `whisper`) overrides the memory-based default. Cleanup, categorization, filenames, and metadata use Qwen 3.5 9B 4-bit through llama.cpp. Semantic search downloads the multilingual-e5-small embedding model on first use.
 
 Source builds and demo mode do not run automatic update checks.
 

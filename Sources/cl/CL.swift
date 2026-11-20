@@ -7,7 +7,7 @@ struct CL: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "cl",
         abstract: "CaptainsLog command-line interface.",
-        subcommands: [EvalBatch.self, Ping.self, Record.self, Warm.self, Transcribe.self, CleanupCommand.self, CategorizeCommand.self, FilenameCommand.self, EnrichCommand.self, PipelineCommand.self, ResumeCommand.self, DeleteOutputsCommand.self, ListCommand.self, SearchIndexCommand.self, SearchCommand.self, ConfigCommand.self, ModelsCommand.self, UpdateCommand.self]
+        subcommands: [EvalBatch.self, Ping.self, Record.self, Warm.self, Transcribe.self, CleanupCommand.self, CategorizeCommand.self, FilenameCommand.self, EnrichCommand.self, PipelineCommand.self, ResumeCommand.self, DeleteOutputsCommand.self, ListCommand.self, SearchIndexCommand.self, SearchCommand.self, ConfigCommand.self, ModelsCommand.self, UpdateCommand.self, VoxtralCheckCommand.self]
     )
 }
 
@@ -573,6 +573,7 @@ struct ConfigShow: AsyncParsableCommand {
         print("  automaticUpdateChecks: \(cfg.automaticUpdateChecks ?? true)")
         print("  categories:          \(cfg.configuredCategories.map(\.rawValue).joined(separator: ", "))")
         print("  dataDir:             \(cfg.dataDir ?? "(unset)")")
+        print("  transcriptionEngine: \(cfg.transcriptionEngine ?? "(unset, using \(TranscriptionEngine.current(config: cfg).rawValue))")")
         print("  whisperModel:        \(cfg.whisperModel ?? "(unset, default: \(Transcriber.defaultModel))")")
         print("  whisperModelFolder:  \(cfg.whisperModelFolder ?? "(unset — will fetch from network)")")
         print("  qwenModelId:         \(cfg.qwenModelId ?? "(unset, default: \(LLM.defaultModelId))")")
@@ -588,7 +589,7 @@ struct ConfigSet: AsyncParsableCommand {
         abstract: "Set a config value."
     )
 
-    @Argument(help: "Key (categories, dataDir, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates).")
+    @Argument(help: "Key (categories, dataDir, transcriptionEngine, voxtralModelsDirectory, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates).")
     var key: String
 
     @Argument(help: "Value (use 'unset' to clear; categories are comma-separated names).")
@@ -613,6 +614,12 @@ struct ConfigSet: AsyncParsableCommand {
             if key == "automaticUpdates" { cfg.automaticUpdates = enabled }
             else { cfg.automaticUpdateChecks = enabled }
         case "dataDir": cfg.dataDir = v
+        case "transcriptionEngine":
+            guard v == nil || v.flatMap(TranscriptionEngine.init(rawValue:)) != nil else {
+                throw ValidationError("transcriptionEngine must be one of \(TranscriptionEngine.allCases.map(\.rawValue).joined(separator: ", ")), or unset.")
+            }
+            cfg.transcriptionEngine = v
+        case "voxtralModelsDirectory": cfg.voxtralModelsDirectory = v
         case "whisperModel": cfg.whisperModel = v
         case "whisperModelFolder": cfg.whisperModelFolder = v
         case "qwenModelId": cfg.qwenModelId = v
@@ -621,7 +628,7 @@ struct ConfigSet: AsyncParsableCommand {
             throw ValidationError(
                 """
                 Unknown key: \(key)
-                Valid keys: categories, dataDir, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates
+                Valid keys: categories, dataDir, transcriptionEngine, voxtralModelsDirectory, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates
                 Edit context files directly:
                   personal_info: \(cfg.contextDir().path)/personal_info.md
                   corrections:   \(cfg.contextDir().path)/corrections.md
@@ -670,5 +677,24 @@ struct ModelsCommand: ParsableCommand {
         for usage in try ModelStorage.usage() {
             print("\(usage.model.rawValue): \(usage.installed ? ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file) : "Not downloaded")")
         }
+    }
+}
+
+struct VoxtralCheckCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "voxtral-check",
+        abstract: "Compare the Voxtral port with reference data from the Python implementation.",
+        shouldDisplay: false
+    )
+
+    @Option(help: "Converted MLX Voxtral model directory.") var model: String
+    @Option(help: "Directory with golden.json and golden.safetensors.") var golden: String
+    @Option(help: "Audio file the golden data was made from.") var audio: String
+    @Option(help: "Chat instruction used for the golden prompt.") var instruction: String
+
+    func run() async throws {
+        let ok = try VoxtralParity.run(model: URL(fileURLWithPath: model), golden: URL(fileURLWithPath: golden),
+                                       audio: URL(fileURLWithPath: audio), instruction: instruction)
+        if !ok { throw ExitCode.failure }
     }
 }

@@ -28,6 +28,7 @@ extension Tools {
         case "test-ui": try testUI(args)
         case "build-app": try buildApp()
         case "bundle-runtime": try bundleRuntime(args)
+        case "mlx-metallib": try mlxMetallib(args)
         case "check-runtime": try checkRuntime(args)
         case "test-runtime": try testRuntime()
         case "make-iconset": try makeIconset()

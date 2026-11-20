@@ -27,6 +27,10 @@ public struct CaptainsLogConfig: Codable, Sendable {
     public var whisperModel: String?
     public var qwenModelId: String?
     public var qwenModelFolder: String?
+    /// `voxtral-small`, `voxtral-mini` or `whisper`; unset picks Voxtral by the Mac's memory.
+    public var transcriptionEngine: String?
+    /// Parent folder for Voxtral models (default: the app's models folder).
+    public var voxtralModelsDirectory: String?
     public init(
         schemaVersion: Int = currentSchemaVersion,
         automaticUpdateChecks: Bool? = nil,

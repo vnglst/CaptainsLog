@@ -22,6 +22,7 @@ public final class ModelManager {
         let qwenIsDownloaded: @Sendable () -> Bool
         let downloadWhisper: DownloadOperation
         let downloadQwen: DownloadOperation
+        var speechModelName: @Sendable () -> String = { "Whisper (speech-to-text)" }
     }
 
     var lifecycle = AppLifecycle()
@@ -50,10 +51,19 @@ public final class ModelManager {
         self.dependencies = Dependencies(
             clearStaleConfig: { Self.clearStaleModelConfig() },
             cleanCorruptedMetadata: { Self.cleanCorruptedModelMetadata() },
-            whisperIsDownloaded: { Self.whisperModelIsDownloaded() },
+            whisperIsDownloaded: {
+                TranscriptionEngine.current().voxtral.map { VoxtralTranscriber.isDownloaded($0) } ?? Self.whisperModelIsDownloaded()
+            },
             qwenIsDownloaded: { Self.qwenModelIsDownloaded() },
-            downloadWhisper: { progress in try await Transcriber.download(progressCallback: progress) },
-            downloadQwen: { progress in try await LLM.download(progressHandler: progress) }
+            downloadWhisper: { progress in
+                if let spec = TranscriptionEngine.current().voxtral {
+                    try await VoxtralTranscriber.download(spec, progressCallback: progress)
+                } else {
+                    try await Transcriber.download(progressCallback: progress)
+                }
+            },
+            downloadQwen: { progress in try await LLM.download(progressHandler: progress) },
+            speechModelName: { TranscriptionEngine.current().voxtral?.label ?? "Whisper (speech-to-text)" }
         )
     }
 
@@ -98,7 +108,7 @@ public final class ModelManager {
         }
         do {
             if !availability.whisper {
-                try await downloadModel("Whisper (speech-to-text)", operation: dependencies.downloadWhisper)
+                try await downloadModel(dependencies.speechModelName(), operation: dependencies.downloadWhisper)
             }
 
             if !availability.qwen {

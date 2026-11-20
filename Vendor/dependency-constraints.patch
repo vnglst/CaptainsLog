@@ -58,3 +58,16 @@
          .package(url: "https://github.com/huggingface/swift-xet.git", from: "1.0.0"),
          .package(
              url: "https://github.com/mattt/Replay.git",
+--- mlx-swift/Package.swift
++++ mlx-swift/Package.swift
+@@ -271,6 +271,10 @@
+     name: "Cmlx",
+     path: "Source/Cmlx",
+     exclude: platformExcludes + [
++        // CaptainsLog: Metal shaders are not compiled by SwiftPM without Xcode;
++        // the matching prebuilt mlx.metallib is supplied at runtime instead.
++        "mlx-generated/metal",
++
+         // vendor docs
+         "vendor-README.md",
+ 

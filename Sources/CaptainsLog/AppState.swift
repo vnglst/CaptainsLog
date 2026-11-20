@@ -393,6 +393,18 @@ public final class AppState {
         search.invalidateIndex(dataDir: config.dataDir)
     }
 
+    /// Selects the speech model; a model that is not on disk downloads like any missing model.
+    public func useTranscriptionEngine(_ engine: TranscriptionEngine) throws {
+        try CaptainsLogConfig.update { $0.transcriptionEngine = engine.rawValue }
+        ensureModelsDownloaded()
+    }
+
+    /// Moves an unused Voxtral model to the Trash.
+    public func deleteSpeechModel(_ engine: TranscriptionEngine) throws {
+        guard let spec = engine.voxtral else { return }
+        try VoxtralTranscriber.delete(spec)
+    }
+
     public func ensureModelsDownloaded() {
         models.ensureModelsDownloaded { [weak self] in
             self?.startQueuedProcessingIfPossible()

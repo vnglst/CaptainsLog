@@ -15,6 +15,8 @@ let package = Package(
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.1.1"),
         .package(path: "Vendor/swift-transformers"),
         .package(path: "Vendor/swift-huggingface"),
+        // Upstream 0.33.0 (7ede4fd6), MLX v0.32.4; Metal sources excluded, see Vendor/README.md.
+        .package(path: "Vendor/mlx-swift"),
         .package(path: "Packages/FixtureLibrary"),
     ],
     targets: [
@@ -27,6 +29,10 @@ let package = Package(
                 .product(name: "Hub", package: "swift-transformers"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),
+                .product(name: "MLX", package: "mlx-swift"),
+                .product(name: "MLXNN", package: "mlx-swift"),
+                .product(name: "MLXFast", package: "mlx-swift"),
+                .product(name: "MLXFFT", package: "mlx-swift"),
             ]
         ),
         // Upstream b11723, source 31288c9c66e59377f7788d920678a565bb89dd37.

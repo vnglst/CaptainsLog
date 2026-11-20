@@ -13,7 +13,8 @@ It’s free, open source and inspired by Star Trek’s captain’s logs.
 ## Install
 
 Requires **Apple Silicon and macOS 26 or later**. An M4 MacBook Air with 16 GB
-of memory is the tested, recommended minimum for the default models.
+of memory is the minimum and uses Voxtral Mini for transcription; Macs with 32 GB
+or more use the more accurate Voxtral Small. You can switch in Settings.
 
 ```sh
 brew install --cask vnglst/tap/captainslog

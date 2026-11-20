@@ -77,6 +77,13 @@ public enum Transcriber {
         model: String? = nil,
         language: String? = nil
     ) async throws -> String {
+        if let spec = TranscriptionEngine.current().voxtral {
+            try Task.checkCancellation()
+            let inputURL = URL(fileURLWithPath: audioPath)
+            let readableURL = try await prepareAudio(inputURL)
+            defer { if readableURL != inputURL { try? FileManager.default.removeItem(at: readableURL) } }
+            return try await VoxtralTranscriber.transcribe(audioPath: readableURL.path, language: language, spec: spec)
+        }
         if let prepared = await RecordingTranscription.take(audioPath, model: model, language: language) {
             AppPerformanceTrace.mark("recording-transcript-reused")
             return prepared
