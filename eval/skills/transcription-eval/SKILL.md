@@ -1,6 +1,6 @@
 ---
 name: transcription-eval
-description: Assess transcription quality for CaptainsLog by comparing Whisper-generated output against ground truth. Use aligned Word Error Rate measurements and review concrete word-level differences against a verbatim reference.
+description: Assess transcription quality for CaptainsLog by comparing generated transcripts against ground truth. Use aligned Word Error Rate measurements and review concrete word-level differences against a verbatim reference.
 ---
 
 # Transcription review

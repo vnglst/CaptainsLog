@@ -10,7 +10,6 @@ CaptainsLog includes or downloads third-party software and model weights. Captai
 | llama.cpp / ggml runtime | MIT | [llama.cpp](https://github.com/ggml-org/llama.cpp) |
 | XCFramework mtmd helpers: stb_image, miniaudio, xxHash, SHA-1/SHA-256, subprocess.h | MIT / MIT No Attribution / BSD-2-Clause / public domain; exact notices bundled with the runtime | [Pinned upstream native helpers](https://github.com/ggml-org/llama.cpp/tree/31288c9c66e59377f7788d920678a565bb89dd37/vendor) |
 | Swift Argument Parser | Apache-2.0 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) |
-| WhisperKit / argmax-oss-swift | MIT | [argmax-oss-swift](https://github.com/argmaxinc/argmax-oss-swift) |
 | MLX v0.32.4 and mlx-swift 0.33.0, including the precompiled `mlx.metallib` from `mlx-metal` 0.32.4 | MIT | [mlx](https://github.com/ml-explore/mlx), [mlx-swift](https://github.com/ml-explore/mlx-swift) |
 | Voxtral inference code, ported from mlx-voxtral 0.0.6 (Anchen Li) | MIT | [mlx.voxtral](https://github.com/mzbac/mlx.voxtral) |
 | Swift Transformers | Apache-2.0 | [swift-transformers](https://github.com/huggingface/swift-transformers) |
@@ -36,7 +35,6 @@ Model weights are downloaded to the user's Mac when needed; they are not include
 | --- | --- |
 | Voxtral Small 24B, MLX 4-bit with BF16 audio encoder | [MarkusKaemmerer conversion](https://huggingface.co/MarkusKaemmerer/Voxtral-Small-24B-2507-4bit-dense-encoder), Apache-2.0; derived from [mistralai/Voxtral-Small-24B-2507](https://huggingface.co/mistralai/Voxtral-Small-24B-2507) |
 | Voxtral Mini 3B, MLX 8-bit with BF16 audio encoder | [MarkusKaemmerer conversion](https://huggingface.co/MarkusKaemmerer/Voxtral-Mini-3B-2507-8bit-dense-encoder), Apache-2.0; derived from [mistralai/Voxtral-Mini-3B-2507](https://huggingface.co/mistralai/Voxtral-Mini-3B-2507) |
-| Whisper Large-v2 (optional fallback) | [OpenAI model files](https://huggingface.co/openai/whisper-large-v2), Apache-2.0 |
 | Qwen 3.5 9B GGUF, Q4_K_M | [bartowski conversion](https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF), Apache-2.0; derived from the [Qwen model family](https://github.com/QwenLM/Qwen3.5) |
 | multilingual-e5-small GGUF, Q8_0 | [TwinSunsLLC conversion](https://huggingface.co/TwinSunsLLC/multilingual-e5-small-gguf), MIT; derived from [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) |
 

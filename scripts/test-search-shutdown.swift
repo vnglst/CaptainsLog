@@ -14,8 +14,8 @@ let root = URL(fileURLWithPath: args[2], isDirectory: true)
 let fm = FileManager.default
 require(args[2].hasPrefix("/") && !fm.fileExists(atPath: root.path), "Use a new absolute output directory")
 let qwen = env["CAPTAINSLOG_QWEN_MODEL_FOLDER"] ?? ""
-let whisper = env["CAPTAINSLOG_WHISPER_MODEL_FOLDER"] ?? ""
-require(fm.fileExists(atPath: qwen) && fm.fileExists(atPath: whisper), "Prepared Qwen and Whisper folders are required; no downloads in this check")
+let voxtral = env["CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY"] ?? ""
+require(fm.fileExists(atPath: qwen) && fm.fileExists(atPath: voxtral), "Prepared Qwen and Voxtral folders are required; no downloads in this check")
 let embedding = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("CaptainsLog/models/embeddings/multilingual-e5-small-q8_0.gguf")
 require(fm.fileExists(atPath: embedding.path), "Prepare the E5 embedding model before this native check")
@@ -47,7 +47,7 @@ try JSONSerialization.data(withJSONObject: ["sourceStem": stem, "category": "per
 try slug.write(to: data.appendingPathComponent(".pipeline/04-rename/\(stem).slug.txt"), atomically: true, encoding: .utf8)
 try (String(contentsOf: header, encoding: .utf8) + "\n" + String(contentsOf: body, encoding: .utf8))
     .write(to: logs.appendingPathComponent(slug + ".md"), atomically: true, encoding: .utf8)
-let config: [String: Any] = ["schemaVersion": 1, "dataDir": data.path, "whisperModel": "openai_whisper-large-v2", "whisperModelFolder": whisper, "qwenModelId": "Qwen3.5-9B-Q4_K_M", "qwenModelFolder": qwen, "automaticUpdates": false, "automaticUpdateChecks": false]
+let config: [String: Any] = ["schemaVersion": 1, "dataDir": data.path, "transcriptionEngine": "voxtral-small", "voxtralModelsDirectory": voxtral, "qwenModelId": "Qwen3.5-9B-Q4_K_M", "qwenModelFolder": qwen, "automaticUpdates": false, "automaticUpdateChecks": false]
 let configURL = root.appendingPathComponent("config.json")
 try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]).write(to: configURL)
 var childEnv = env; childEnv["CAPTAINS_LOG_CONFIG_PATH"] = configURL.path
@@ -58,7 +58,7 @@ let pipe = Pipe(); cli.standardOutput = pipe; cli.standardError = pipe
 try cli.run(); let checkedData = pipe.fileHandleForReading.readDataToEndOfFile(); cli.waitUntilExit()
 let checked = String(decoding: checkedData, as: UTF8.self)
 try checkedData.write(to: root.appendingPathComponent("config-show.txt"))
-require(cli.terminationStatus == 0 && checked.contains("dataDir:             " + data.path) && checked.contains("whisperModelFolder:  " + whisper) && checked.contains("qwenModelFolder:     " + qwen), "Loaded config must match exact isolated data and model paths")
+require(cli.terminationStatus == 0 && checked.contains("dataDir:             " + data.path) && checked.contains("transcriptionEngine: voxtral-small") && checked.contains("qwenModelFolder:     " + qwen), "Loaded config must match exact isolated data and model paths")
 let listing = Process(); listing.executableURL = cli.executableURL
 listing.arguments = ["list"]; listing.environment = childEnv
 let listingPipe = Pipe(); listing.standardOutput = listingPipe; listing.standardError = listingPipe

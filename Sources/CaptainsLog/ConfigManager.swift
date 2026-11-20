@@ -30,8 +30,6 @@ public final class ConfigManager {
     }
     public var personalContext: String { didSet { scheduleContextSave() } }
     public var corrections: String { didSet { scheduleContextSave() } }
-    public var whisperModel: String { didSet { scheduleConfigSave() } }
-    public var whisperModelFolder: String { didSet { scheduleConfigSave() } }
     public var qwenModelId: String { didSet { scheduleConfigSave() } }
     public var qwenModelFolder: String { didSet { scheduleConfigSave() } }
 
@@ -70,8 +68,6 @@ public final class ConfigManager {
         personalContext = loadContextFiles ? (cfg.readPersonalInfo() ?? "") : ""
         corrections = loadContextFiles ? Self.loadSpellingPairs(cfg) : ""
         contextFilesLoaded = loadContextFiles
-        whisperModel = cfg.whisperModel ?? ""
-        whisperModelFolder = cfg.whisperModelFolder ?? ""
         qwenModelId = cfg.qwenModelId ?? ""
         qwenModelFolder = cfg.qwenModelFolder ?? ""
     }
@@ -99,8 +95,6 @@ public final class ConfigManager {
                 try CaptainsLogConfig.update { cfg in
                     cfg.dataDir = self.dataDir
                     cfg.categories = self.categories
-                    cfg.whisperModel = self.whisperModel.isEmpty ? nil : self.whisperModel
-                    cfg.whisperModelFolder = self.whisperModelFolder.isEmpty ? nil : self.whisperModelFolder
                     cfg.qwenModelId = self.qwenModelId.isEmpty ? nil : self.qwenModelId
                     cfg.qwenModelFolder = self.qwenModelFolder.isEmpty ? nil : self.qwenModelFolder
                 }
@@ -154,19 +148,6 @@ public final class ConfigManager {
             }
         }
         return pairs
-    }
-
-    public func pickWhisperModelFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose local Whisper model folder"
-        panel.message = "Select a folder containing a WhisperKit-compatible model. Leave unset to fetch from Hugging Face."
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = false
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            whisperModelFolder = url.path
-        }
     }
 
     public func pickQwenModelFolder() {

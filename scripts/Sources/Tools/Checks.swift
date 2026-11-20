@@ -31,20 +31,22 @@ extension Tools {
         print("Update CLI fixture checks passed. Logs: \(dir.path)")
     }
     func testModelSmoke() throws {
-        let keys = ["CAPTAINSLOG_WHISPER_MODEL_ID", "CAPTAINSLOG_WHISPER_MODEL_FOLDER", "CAPTAINSLOG_QWEN_MODEL_ID", "CAPTAINSLOG_QWEN_MODEL_FOLDER"]
+        let keys = ["CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY", "CAPTAINSLOG_QWEN_MODEL_ID", "CAPTAINSLOG_QWEN_MODEL_FOLDER"]
         for key in keys { try require(!(environment[key] ?? "").isEmpty, "Set \(key) to an already-installed model before running this opt-in smoke.", status: 2) }
-        for key in [keys[1], keys[3]] { var directory: ObjCBool = false; try require(fm.fileExists(atPath: environment[key]!, isDirectory: &directory) && directory.boolValue, "Model folder does not exist: \(environment[key]!)", status: 2) }
-        try require(files(path(environment[keys[3]]!)).contains { $0.pathExtension == "gguf" }, "Qwen model folder must contain an installed .gguf file.", status: 2)
+        for key in [keys[0], keys[2]] { var directory: ObjCBool = false; try require(fm.fileExists(atPath: environment[key]!, isDirectory: &directory) && directory.boolValue, "Model folder does not exist: \(environment[key]!)", status: 2) }
+        try require(files(path(environment[keys[2]]!)).contains { $0.pathExtension == "gguf" }, "Qwen model folder must contain an installed .gguf file.", status: 2)
+        let engine = environment["CAPTAINSLOG_TRANSCRIPTION_ENGINE"] ?? "voxtral-small"
         let fixture = path("eval/suites/transcribe/audio/durins-volk.m4a")
         try require(nonempty(fixture), "Synthetic transcription fixture missing", status: 2)
         let dir = try temporary("captainslog-model-smoke-"); defer { try? fm.removeItem(at: dir) }; try isolated(dir)
-        for (key, value) in [("whisperModel", environment[keys[0]]!), ("whisperModelFolder", environment[keys[1]]!), ("qwenModelId", environment[keys[2]]!), ("qwenModelFolder", environment[keys[3]]!)] { try run(["swift", "run", "cl", "config", "set", key, value], quiet: true) }
+        for (key, value) in [("transcriptionEngine", engine), ("voxtralModelsDirectory", environment[keys[0]]!), ("qwenModelId", environment[keys[1]]!), ("qwenModelFolder", environment[keys[2]]!)] { try run(["swift", "run", "cl", "config", "set", key, value], quiet: true) }
+        try mlxMetallib([try capture(["swift", "build", "--show-bin-path"])])
         print("Loading and warming the configured Qwen model...")
-        try run(["swift", "run", "cl", "warm", "--model", environment[keys[2]]!])
-        print("Transcribing the synthetic eval fixture with the configured Whisper model...")
+        try run(["swift", "run", "cl", "warm", "--model", environment[keys[1]]!])
+        print("Transcribing the synthetic eval fixture with \(engine)...")
         let output = dir.appendingPathComponent("transcript.md")
-        try run(["swift", "run", "cl", "transcribe", fixture.path, "--output", output.path, "--model", environment[keys[0]]!, "--language", "nl"])
-        try require(nonempty(output), "Whisper smoke returned without a non-empty transcript")
+        try run(["swift", "run", "cl", "transcribe", fixture.path, "--output", output.path, "--language", "nl"])
+        try require(nonempty(output), "Voxtral smoke returned without a non-empty transcript")
         print("Installed-model smoke passed. Models loaded sequentially; outputs and config were temporary.")
     }
     func testRecorder() throws {

@@ -46,10 +46,9 @@ evaluations remain a separate `make evals` command.
 | `make tests-evals` | Model-free evaluation orchestration fixtures. |
 | `make tests-enrich` | Build, then check enrichment validation and CLI seed boundaries without inference. |
 | `make tests-model` | Opt-in installed-model smoke test; requires the four `CAPTAINSLOG_*_MODEL_*` variables in its helper. |
-| `make tests-startup RUN_DIR=/absolute/new/output` | Check three native launches with 1,000 fixture entries: five seconds for the first launch and 1.2 seconds for subsequent launches; requires prepared Whisper/Qwen paths and the app closed. |
-| `make tests-app-performance RUN_DIR=/absolute/new/output` | Opt-in native startup and quit-during-decoding regression check. Quit the app first; supply prepared `CAPTAINSLOG_WHISPER_MODEL_FOLDER` and `CAPTAINSLOG_QWEN_MODEL_FOLDER`. Debug-only, eval audio and isolated config/data; no microphone. |
-| `make tests-search-shutdown RUN_DIR=/absolute/new/output` | Opt-in native cached-search/quit regression check using eval content, isolated config and prepared E5/Qwen/Whisper models. Keep all other native work stopped; `ARGS=--baseline` retains a failing exit for comparison. |
-| Debug `run-tests --native-recording-busy` (invoke built binary directly) | Opt-in Core-only busy-admission check with real cached Whisper and eval audio; run from repository root with `CAPTAINS_LOG_CONFIG_PATH` under repository `tmp` or system temporary storage. Preserves CPU/model gates, creates its own isolated data, and requires the exclusive native slot. No GUI or microphone. |
+| `make tests-startup RUN_DIR=/absolute/new/output` | Check three native launches with 1,000 fixture entries: five seconds for the first launch and 1.2 seconds for subsequent launches; requires prepared Voxtral/Qwen paths and the app closed. |
+| `make tests-app-performance RUN_DIR=/absolute/new/output` | Opt-in native startup and quit-during-decoding regression check. Quit the app first; supply prepared `CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY` and `CAPTAINSLOG_QWEN_MODEL_FOLDER`. Debug-only, eval audio and isolated config/data; no microphone. |
+| `make tests-search-shutdown RUN_DIR=/absolute/new/output` | Opt-in native cached-search/quit regression check using eval content, isolated config and prepared E5/Qwen/Voxtral models. Keep all other native work stopped; `ARGS=--baseline` retains a failing exit for comparison. |
 | `make tests-recorder` | Interactive microphone smoke check with explicit confirmation. |
 | `make ui` | Launch temporary eval-backed native UI; optional state selector via `ARGS`. Use `eval-menu`, `eval-menu-recording`, `eval-menu-processing`, or `eval-menu-failed` to inspect the shared menu panel in a labeled synthetic preview window. |
 | `make release-notes VERSION=0.1.2` | Extract release notes. |
@@ -70,7 +69,7 @@ seeding. See the [testing workflow](../agent-guides/development.md#testing) and 
 `make tests-search-shutdown RUN_DIR=/absolute/new/output` loads the checksum-pinned
 E5 model, indexes/searches only copied eval content, leaves the real search engine
 cached in the UI, and requests app quit. Supply prepared
-`CAPTAINSLOG_WHISPER_MODEL_FOLDER` and `CAPTAINSLOG_QWEN_MODEL_FOLDER` for isolated
+`CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY` and `CAPTAINSLOG_QWEN_MODEL_FOLDER` for isolated
 bootstrap; prepare E5 before running. No microphone or personal data is used, and
 all other inference and app checks must be stopped first.
 
@@ -85,8 +84,8 @@ A simulated search fixture cannot establish this shutdown regression.
 ### Native performance regression check
 
 `make tests-app-performance RUN_DIR=/absolute/new/output` builds the debug app and CLI,
-then performs three separate process launches and one real Whisper decoding/quit check.
-Use `ARGS=--quit-during-loading` for the separate Whisper initialization regression.
+then performs three separate process launches and one real Voxtral decoding/quit check.
+Use `ARGS=--quit-during-loading` for the separate Voxtral initialization regression.
 It requires Quit during the text-decoder load and process exit within three seconds;
 a bounded exit must follow the audio-writer-close marker.
 The two prepared model-folder environment variables are mandatory; model downloads
@@ -102,7 +101,7 @@ Startup measures process launch to completed entry/device bootstrap and model
 readiness; it includes process startup rather than only first window rendering.
 Closing measures the actual AppKit quit request to process exit after a native decode
 callback. The native check requires decode, delegate entry, drain and reply markers,
-normal exit, startup below five seconds and close below three seconds. Canceled Whisper
+normal exit, startup below five seconds and close below three seconds. Canceled Voxtral
 partial text must not be saved. A debug-marker absence or native failure fails the
 check; an idle/simulated processing state cannot satisfy it.
 

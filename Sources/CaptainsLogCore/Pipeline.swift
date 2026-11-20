@@ -172,7 +172,7 @@ public enum Pipeline {
             audioPath = try copyAudioInput(audioInput, dataDirURL: dataDirURL)
         } else {
             print("[1/6] Recording...")
-            try await Recorder.record(to: audioDestURL, duration: recordDuration, earlyTranscription: language == nil)
+            try await Recorder.record(to: audioDestURL, duration: recordDuration)
             audioPath = audioDestURL.path
         }
 

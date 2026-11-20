@@ -62,7 +62,7 @@ struct Record: AsyncParsableCommand {
 
 struct Transcribe: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Transcribe an audio file using Whisper."
+        abstract: "Transcribe an audio file using Voxtral."
     )
 
     @Argument(help: "Path to the audio file (.m4a, .mov, .qt, .qta, .wav, .mp3).")
@@ -71,9 +71,6 @@ struct Transcribe: AsyncParsableCommand {
     @Option(help: "Output file path (default: same name with .md extension).")
     var output: String?
 
-    @Option(help: "Model name (default: config value or \(Transcriber.defaultModel)).")
-    var model: String?
-
     @Option(help: "ISO-639-1 language code to pin (e.g. 'nl'). Default: auto-detect.")
     var language: String?
 
@@ -81,10 +78,9 @@ struct Transcribe: AsyncParsableCommand {
         _ = try await Transcriber.runCommand(
             inputPath: input,
             outputPath: output,
-            model: model,
             language: language
-        ) { audioPath, model, language in
-            try await Transcriber.transcribe(audioPath: audioPath, model: model, language: language)
+        ) { audioPath, language in
+            try await Transcriber.transcribe(audioPath: audioPath, language: language)
         }
     }
 }
@@ -574,8 +570,6 @@ struct ConfigShow: AsyncParsableCommand {
         print("  categories:          \(cfg.configuredCategories.map(\.rawValue).joined(separator: ", "))")
         print("  dataDir:             \(cfg.dataDir ?? "(unset)")")
         print("  transcriptionEngine: \(cfg.transcriptionEngine ?? "(unset, using \(TranscriptionEngine.current(config: cfg).rawValue))")")
-        print("  whisperModel:        \(cfg.whisperModel ?? "(unset, default: \(Transcriber.defaultModel))")")
-        print("  whisperModelFolder:  \(cfg.whisperModelFolder ?? "(unset — will fetch from network)")")
         print("  qwenModelId:         \(cfg.qwenModelId ?? "(unset, default: \(LLM.defaultModelId))")")
         print("  qwenModelFolder:     \(cfg.qwenModelFolder ?? "(unset — local GGUF required)")")
         print("  personalContext:     \(cfg.readPersonalInfo() ?? "(unset — edit \(cfg.contextDir().path)/personal_info.md)")")
@@ -589,7 +583,7 @@ struct ConfigSet: AsyncParsableCommand {
         abstract: "Set a config value."
     )
 
-    @Argument(help: "Key (categories, dataDir, transcriptionEngine, voxtralModelsDirectory, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates).")
+    @Argument(help: "Key (categories, dataDir, transcriptionEngine, voxtralModelsDirectory, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates).")
     var key: String
 
     @Argument(help: "Value (use 'unset' to clear; categories are comma-separated names).")
@@ -620,15 +614,13 @@ struct ConfigSet: AsyncParsableCommand {
             }
             cfg.transcriptionEngine = v
         case "voxtralModelsDirectory": cfg.voxtralModelsDirectory = v
-        case "whisperModel": cfg.whisperModel = v
-        case "whisperModelFolder": cfg.whisperModelFolder = v
         case "qwenModelId": cfg.qwenModelId = v
         case "qwenModelFolder": cfg.qwenModelFolder = v
         default:
             throw ValidationError(
                 """
                 Unknown key: \(key)
-                Valid keys: categories, dataDir, transcriptionEngine, voxtralModelsDirectory, whisperModel, whisperModelFolder, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates
+                Valid keys: categories, dataDir, transcriptionEngine, voxtralModelsDirectory, qwenModelId, qwenModelFolder, automaticUpdateChecks, automaticUpdates
                 Edit context files directly:
                   personal_info: \(cfg.contextDir().path)/personal_info.md
                   corrections:   \(cfg.contextDir().path)/corrections.md

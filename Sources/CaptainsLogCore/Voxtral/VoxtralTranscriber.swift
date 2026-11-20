@@ -3,11 +3,10 @@ import HuggingFace
 import MLX
 import NaturalLanguage
 
-/// Speech-to-text engine selection (ADR-031). Whisper remains available as a fallback.
+/// The Voxtral model used for speech to text (ADR-031).
 public enum TranscriptionEngine: String, CaseIterable, Sendable {
     case voxtralSmall = "voxtral-small"
     case voxtralMini = "voxtral-mini"
-    case whisper
 
     /// The configured engine; without a choice, Small on Macs with 32 GB or more, otherwise Mini.
     public static func current(config: CaptainsLogConfig = CaptainsLogConfig.load(),
@@ -16,14 +15,10 @@ public enum TranscriptionEngine: String, CaseIterable, Sendable {
         return physicalMemory >= 30 * 1_073_741_824 ? .voxtralSmall : .voxtralMini
     }
 
-    /// Whisper can transcribe finished chunks while recording; Voxtral runs after recording.
-    public var supportsEarlyTranscription: Bool { self == .whisper }
-
-    public var voxtral: VoxtralTranscriber.ModelSpec? {
+    public var spec: VoxtralTranscriber.ModelSpec {
         switch self {
         case .voxtralSmall: VoxtralTranscriber.small
         case .voxtralMini: VoxtralTranscriber.mini
-        case .whisper: nil
         }
     }
 }
@@ -97,7 +92,7 @@ public enum VoxtralTranscriber {
 
     /// Moves a model that is not in use to the Trash to free disk space.
     public static func delete(_ spec: ModelSpec, config: CaptainsLogConfig = CaptainsLogConfig.load()) throws {
-        guard TranscriptionEngine.current(config: config).voxtral != spec else {
+        guard TranscriptionEngine.current(config: config).spec != spec else {
             throw VoxtralError.modelInUse(spec.label)
         }
         let folder = modelFolder(spec, config: config)
@@ -162,8 +157,12 @@ public enum VoxtralTranscriber {
         defer { Memory.cacheLimit = previousLimits.cache; Memory.memoryLimit = previousLimits.memory; Memory.clearCache() }
 
         func run() throws -> String {
+            AppPerformanceTrace.mark("voxtral-loading")
             let engine = try VoxtralEngine(directory: modelFolder(spec, config: config))
-            let shouldStop = { !Transcriber.shouldContinueDecoding(lifecycle: lifecycle) }
+            let shouldStop = {
+                AppPerformanceTrace.firstDecode("voxtral-decode")
+                return !shouldContinueDecoding(lifecycle: lifecycle)
+            }
             let languageName = language.map(languageName(forCode:))
                 ?? detectLanguage(samples: samples, engine: engine, shouldStop: shouldStop)
             Logger.transcriber.info("Voxtral transcribing in \(languageName ?? "the spoken language") with \(names.count) names")
@@ -179,6 +178,11 @@ public enum VoxtralTranscriber {
             return parts.joined(separator: "\n\n")
         }
         return try run()
+    }
+
+    /// False once Quit or Pause cancels native work; checked after every generated token.
+    static func shouldContinueDecoding(lifecycle: NativeInferenceLifecycle = .shared) -> Bool {
+        (try? lifecycle.checkCancellation()) != nil
     }
 
     /// The chat instruction validated in the 2026-11-20 comparison.

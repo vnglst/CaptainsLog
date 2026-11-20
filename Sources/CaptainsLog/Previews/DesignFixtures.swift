@@ -95,7 +95,7 @@ extension AppState {
             )
         case "eval-model-downloading":
             entries = Pipeline.listEntries(dataDir: dataDir).map(LogEntry.from)
-            models.modelState = .downloading(model: "Whisper eval state", progress: 0.5)
+            models.modelState = .downloading(model: "Voxtral Small (speech-to-text)", progress: 0.5)
         case "eval-model-error":
             entries = Pipeline.listEntries(dataDir: dataDir).map(LogEntry.from)
             models.modelState = .error("Eval fixture model error")

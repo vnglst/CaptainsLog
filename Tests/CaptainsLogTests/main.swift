@@ -778,11 +778,9 @@ func runAppWorkflowCoverageTests() async {
 
         let transcript = try await Transcriber.runCommand(
             inputPath: audioInput.path,
-            model: "synthetic-whisper-model",
             language: "nl"
-        ) { path, model, language in
+        ) { path, language in
             try expect(path == audioInput.path)
-            try expect(model == "synthetic-whisper-model")
             try expect(language == "nl")
             calls.append("transcribe")
             return expectedTranscript
@@ -805,7 +803,7 @@ func runAppWorkflowCoverageTests() async {
         try "Previous transcript".write(to: output, atomically: true, encoding: .utf8)
 
         do {
-            _ = try await Transcriber.runCommand(inputPath: audioInput.path, outputPath: output.path) { _, _, _ in
+            _ = try await Transcriber.runCommand(inputPath: audioInput.path, outputPath: output.path) { _, _ in
                 throw NSError(domain: "TranscribeCommandTests", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "Synthetic transcription failure",
                 ])
@@ -838,11 +836,9 @@ func runAppWorkflowCoverageTests() async {
             _ = try await Transcriber.runCommand(
                 inputPath: input.path,
                 outputPath: outputDirectory.path,
-                model: "synthetic-whisper-model",
                 language: "nl"
-            ) { audioPath, model, language in
+            ) { audioPath, language in
                 try expect(audioPath == input.path)
-                try expect(model == "synthetic-whisper-model")
                 try expect(language == "nl")
                 inferenceCalls.append("transcribe")
                 return "Synthetic transcript."
@@ -2140,9 +2136,9 @@ func runCoreCoverageTests() {
         let idle = QueueStripBehavior(isProcessing: false, statusMessage: "Stale status", pendingCount: 3)
         try expect(idle.action == .processPending && idle.statusLabel == "3 logs waiting")
 
-        let downloading = QueueStripBehavior(isProcessing: false, statusMessage: "Downloading Whisper",
+        let downloading = QueueStripBehavior(isProcessing: false, statusMessage: "Downloading Voxtral",
                                              pendingCount: 0, hasActivity: true)
-        try expect(downloading.action == nil && downloading.statusLabel == "Downloading Whisper",
+        try expect(downloading.action == nil && downloading.statusLabel == "Downloading Voxtral",
                    "Model setup must stay visible without offering an empty processing action")
 
         let failed = QueueStripBehavior(isProcessing: false, statusMessage: "Download failed",
@@ -2314,9 +2310,8 @@ func runCoordinatorCoverageTests() async {
         let lateProgress = LockedValue<(@Sendable (Progress) -> Void)?>(nil)
         let processed = LockedStringArray()
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { report in lateProgress.set(report) }, downloadQwen: { _ in }
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { report in lateProgress.set(report) }, downloadQwen: { _ in }
         ))
         let operations = Pipeline.Operations(
             transcribe: { _, _ in transcript }, cleanup: { _, _ in cleaned },
@@ -2378,9 +2373,8 @@ func runCoordinatorCoverageTests() async {
         let downloadGate = LockedValue<CheckedContinuation<Void, Never>?>(nil)
         let events = LockedStringArray()
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { _ in
                 events.append("download")
                 await withCheckedContinuation { downloadGate.set($0) }
             }, downloadQwen: { _ in events.append("unexpected-qwen") }
@@ -2398,7 +2392,7 @@ func runCoordinatorCoverageTests() async {
             try await Task.sleep(for: .milliseconds(1))
         }
         try expect(events.snapshot() == ["download"], "Missing models must download without a processing action")
-        try expect(state.statusMessage == "Downloading Whisper (speech-to-text)",
+        try expect(state.statusMessage == "Downloading Voxtral Small (speech-to-text)",
                    "Global notification must identify the download while library restoration is still pending")
         try expect(!state.modelsReady && !state.canInstallUpdate)
         libraryGate.signal()
@@ -2415,9 +2409,8 @@ func runCoordinatorCoverageTests() async {
     await testAsync("AppState: resuming with missing models downloads before processing") {
         let events = LockedStringArray()
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { false },
-            downloadWhisper: { _ in events.append("whisper") },
+            speechIsDownloaded: { false }, qwenIsDownloaded: { false },
+            downloadSpeech: { _ in events.append("speech") },
             downloadQwen: { _ in events.append("qwen") }
         ))
         let coordinator = ProcessingCoordinator { stem, _, _, _ in
@@ -2431,7 +2424,7 @@ func runCoordinatorCoverageTests() async {
         for _ in 0..<1000 where events.snapshot().count < 3 {
             try await Task.sleep(for: .milliseconds(1))
         }
-        try expect(events.snapshot() == ["whisper", "qwen", "processing"])
+        try expect(events.snapshot() == ["speech", "qwen", "processing"])
         try expect(models.modelsReady)
     }
 
@@ -2465,9 +2458,8 @@ func runCoordinatorCoverageTests() async {
         let download = LockedValue<CheckedContinuation<Void, Never>?>(nil)
         let processed = LockedStringArray()
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in await withCheckedContinuation { download.set($0) } },
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { _ in await withCheckedContinuation { download.set($0) } },
             downloadQwen: { _ in }
         ))
         let processing = ProcessingCoordinator { stem, _, _, _ in
@@ -2492,7 +2484,7 @@ func runCoordinatorCoverageTests() async {
         state.resumeProcessing(stem: "2025-01-14-0830", fromStage: .enriching)
         state.resumeProcessing(stem: "2025-01-14-0730", fromStage: .cleaning)
         try expect(processing.isQueued(stem: "2025-01-14-0730") && processing.isQueued(stem: "2025-01-14-0830"))
-        try expect(state.statusMessage.contains("2 queued") && state.statusMessage.contains("Downloading Whisper"))
+        try expect(state.statusMessage.contains("2 queued") && state.statusMessage.contains("Downloading Voxtral"))
         let waiting = QueueStripBehavior(isProcessing: state.isProcessing, statusMessage: state.statusMessage,
                                         pendingCount: 2, hasScheduledWork: processing.hasScheduledWork)
         try expect(waiting.action == .pause && waiting.statusLabel == state.statusMessage,
@@ -2516,9 +2508,8 @@ func runCoordinatorCoverageTests() async {
         let download = LockedValue<CheckedContinuation<Void, Never>?>(nil)
         let calls = LockedStringArray()
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in await withCheckedContinuation { download.set($0) } },
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { _ in await withCheckedContinuation { download.set($0) } },
             downloadQwen: { _ in }
         ))
         let processing = ProcessingCoordinator { stem, _, stage, _ in
@@ -2543,9 +2534,8 @@ func runCoordinatorCoverageTests() async {
 
     await testAsync("AppState: finishing a recording does not block the main thread on slow entry reads") {
         let models = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { true }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in }, downloadQwen: { _ in }
+            speechIsDownloaded: { true }, qwenIsDownloaded: { true },
+            downloadSpeech: { _ in }, downloadQwen: { _ in }
         ))
         let coordinator = ProcessingCoordinator { stem, _, _, _ in result(for: stem) }
         // Simulates a dataless iCloud file whose read stalls.
@@ -3219,9 +3209,8 @@ func runCoordinatorCoverageTests() async {
             let gate = LockedValue<CheckedContinuation<Void, Never>?>(nil)
             let calls = LockedStringArray()
             let models = ModelManager(dependencies: .init(
-                clearStaleConfig: {}, cleanCorruptedMetadata: {},
-                whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-                downloadWhisper: { _ in await withCheckedContinuation { gate.set($0) } }, downloadQwen: { _ in }
+                speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+                downloadSpeech: { _ in await withCheckedContinuation { gate.set($0) } }, downloadQwen: { _ in }
             ))
             let coordinator = ProcessingCoordinator { stem, _, _, _ in calls.append(stem); return result(for: stem) }
             let config = ConfigManager(); config.dataDir = root.path
@@ -4506,14 +4495,6 @@ func runTests() async {
         config.corrections = original
     }
 
-    test("ConfigManager: whisper model can be read and written") {
-        let config = ConfigManager()
-        let original = config.whisperModel
-        config.whisperModel = "test-model"
-        try expect(config.whisperModel == "test-model")
-        config.whisperModel = original
-    }
-
     test("ConfigManager: qwen model ID defaults to empty") {
         let config = ConfigManager()
         try expect(config.qwenModelId == "")
@@ -4595,8 +4576,6 @@ func runTests() async {
 
         let manager = ConfigManager()
         manager.dataDir = root.path
-        manager.whisperModel = "fixture-whisper-model"
-        manager.whisperModelFolder = root.appendingPathComponent("whisper-model").path
         manager.qwenModelId = "fixture/qwen-model"
         manager.qwenModelFolder = root.appendingPathComponent("qwen-model.gguf").path
         let settingsFixtures = URL(fileURLWithPath: fm.currentDirectoryPath)
@@ -4610,8 +4589,6 @@ func runTests() async {
         try await Task.sleep(for: .milliseconds(450))
         let saved = CaptainsLogConfig.load()
         try expect(saved.dataDir == root.path)
-        try expect(saved.whisperModel == "fixture-whisper-model")
-        try expect(saved.whisperModelFolder == root.appendingPathComponent("whisper-model").path)
         try expect(saved.qwenModelId == "fixture/qwen-model")
         try expect(saved.qwenModelFolder == root.appendingPathComponent("qwen-model.gguf").path)
         try expect(saved.readPersonalInfo() == personalContext)
@@ -4619,11 +4596,6 @@ func runTests() async {
 
         let reloadedManager = ConfigManager()
         try expect(reloadedManager.dataDir == root.path, "Reloaded settings should restore the selected data folder")
-        try expect(reloadedManager.whisperModel == "fixture-whisper-model", "Reloaded settings should restore the Whisper model choice")
-        try expect(
-            reloadedManager.whisperModelFolder == root.appendingPathComponent("whisper-model").path,
-            "Reloaded settings should restore the local Whisper model folder"
-        )
         try expect(reloadedManager.qwenModelId == "fixture/qwen-model", "Reloaded settings should restore the Qwen model choice")
         try expect(
             reloadedManager.qwenModelFolder == root.appendingPathComponent("qwen-model.gguf").path,
@@ -4784,22 +4756,10 @@ func runTests() async {
         try malformed.write(to: URL(fileURLWithPath: isolatedConfigPath))
         let loaded = CaptainsLogConfig.load()
         try expect(loaded.dataDir == nil, "Malformed config should fall back to the default data directory")
-        try expect(loaded.whisperModel == nil && loaded.qwenModelId == nil, "Malformed config should not leak partially decoded values")
+        try expect(loaded.qwenModelId == nil, "Malformed config should not leak partially decoded values")
         try expect(
             try Data(contentsOf: URL(fileURLWithPath: isolatedConfigPath)) == malformed,
             "Loading malformed config should leave the user's file untouched"
-        )
-    }
-
-    test("Transcriber: resolveModel uses configured Whisper model") {
-        let config = CaptainsLogConfig(whisperModel: "configured-whisper")
-        try expect(Transcriber.resolveModel(config: config) == "configured-whisper")
-    }
-
-    test("Transcriber: explicit Whisper model overrides config") {
-        let config = CaptainsLogConfig(whisperModel: "configured-whisper")
-        try expect(
-            Transcriber.resolveModel("explicit-whisper", config: config) == "explicit-whisper"
         )
     }
 
@@ -4903,80 +4863,35 @@ func runTests() async {
         try expect(transcript.contains("Uh, I shipped it."))
     }
 
-    await testAsync("Whisper load recovery: healthy loads never scan caches") {
-        let calls = LockedValue(0)
-        let value = try await Transcriber.loadWithRecovery(
-            lifecycle: NativeInferenceLifecycle(), load: { 42 },
-            recover: { _ in calls.set(calls.get() + 1) },
-            clearConfig: { calls.set(calls.get() + 1) }
-        )
-        try expect(value == 42 && calls.get() == 0)
-    }
-
-    await testAsync("Whisper load recovery: genuine failure retries once without clearing repaired settings") {
-        let loads = LockedValue(0), repairs = LockedValue(0), clears = LockedValue(0)
-        let value = try await Transcriber.loadWithRecovery(
-            lifecycle: NativeInferenceLifecycle(),
-            load: { loads.set(loads.get() + 1); if loads.get() == 1 { throw NSError(domain: "SyntheticCoreML", code: 1) }; return 42 },
-            recover: { _ in repairs.set(repairs.get() + 1) },
-            clearConfig: { clears.set(clears.get() + 1) }
-        )
-        try expect(value == 42 && loads.get() == 2 && repairs.get() == 1 && clears.get() == 0)
-    }
-
-    await testAsync("Whisper load recovery: cancellation never repairs or clears settings") {
-        let repairs = LockedValue(0), clears = LockedValue(0)
-        for error in [CancellationError() as Error, NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)] {
-            var propagated = false
-            do {
-                let _: Int = try await Transcriber.loadWithRecovery(
-                    lifecycle: NativeInferenceLifecycle(), load: { throw error },
-                    recover: { _ in repairs.set(repairs.get() + 1) }, clearConfig: { clears.set(clears.get() + 1) }
-                )
-            } catch { propagated = true }
-            try expect(propagated, "Cancellation must propagate")
-        }
-        try expect(repairs.get() == 0 && clears.get() == 0)
-    }
-
-    await testAsync("Whisper load recovery: failed repair preserves original error and clears stale settings") {
-        let loads = LockedValue(0), repairs = LockedValue(0), clears = LockedValue(0)
-        var reported: NSError?
-        do {
-            let _: Int = try await Transcriber.loadWithRecovery(
-                lifecycle: NativeInferenceLifecycle(),
-                load: { loads.set(loads.get() + 1); throw NSError(domain: "SyntheticCoreML", code: loads.get()) },
-                recover: { _ in repairs.set(repairs.get() + 1) }, clearConfig: { clears.set(clears.get() + 1) }
-            )
-        } catch { reported = error as NSError }
-        try expect(reported?.domain == "SyntheticCoreML" && reported?.code == 1, "Preserve the original initialization failure")
-        try expect(loads.get() == 2 && repairs.get() == 1 && clears.get() == 1)
-    }
-
-    test("Whisper cache recovery: remove only the reported temporary compiled bundle") {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("WhisperRecovery-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let temporary = root.appendingPathComponent("temp")
-        let target = temporary.appendingPathComponent("reported.mlmodelc")
-        let unrelated = temporary.appendingPathComponent("unrelated.mlmodelc")
-        let outside = root.appendingPathComponent("outside.mlmodelc")
-        for bundle in [target, unrelated, outside] {
-            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-            try Data("synthetic metadata".utf8).write(to: bundle.appendingPathComponent("model.mlmodel.metadata"))
-        }
-        let failure = NSError(domain: "SyntheticCoreML", code: 1, userInfo: [NSFilePathErrorKey: target.appendingPathComponent("model.mlmodel.metadata").path])
-        try WhisperModelRecovery.removeReportedCompiledCache(from: failure, temporaryRoot: temporary)
-        try expect(!FileManager.default.fileExists(atPath: target.path))
-        try expect(FileManager.default.fileExists(atPath: unrelated.path))
-        let outsideFailure = NSError(domain: "SyntheticCoreML", code: 1, userInfo: [NSFilePathErrorKey: outside.appendingPathComponent("model.mlmodel.metadata").path])
-        try WhisperModelRecovery.removeReportedCompiledCache(from: outsideFailure, temporaryRoot: temporary)
-        try expect(FileManager.default.fileExists(atPath: outside.path), "Recovery must not remove a bundle outside the temporary cache")
-    }
-
     test("Voxtral: corrected words come from the right side of the spelling list") {
         let list = "Geordie La Forge → Geordi La Forge\nWarf → Worf\n\n- holodek -> holodeck\nKhazad-dûm\nwarf → worf"
         try expect(VoxtralTranscriber.correctedWords(list) == ["Geordi La Forge", "Worf", "holodeck", "Khazad-dûm"])
         try expect(VoxtralTranscriber.correctedWords(nil).isEmpty)
+    }
+
+    test("Tekken tokenizer: byte-level BPE merges by rank, offsets ids and skips control tokens") {
+        // A synthetic tekken.json: ids are 3 + rank; "ab" (rank 3) merges before "bc" (rank 4).
+        func b64(_ s: String) -> String { Data(s.utf8).base64EncodedString() }
+        let tekken: [String: Any] = [
+            "config": ["pattern": "\\p{L}+|\\s+|[^\\s\\p{L}]+", "default_num_special_tokens": 3, "default_vocab_size": 9],
+            "vocab": [["rank": 0, "token_bytes": b64("a")], ["rank": 1, "token_bytes": b64("b")], ["rank": 2, "token_bytes": b64("c")],
+                      ["rank": 3, "token_bytes": b64("ab")], ["rank": 4, "token_bytes": b64("bc")], ["rank": 5, "token_bytes": b64(" ")],
+                      ["rank": 6, "token_bytes": b64("unused beyond vocab size")]],
+            "special_tokens": [["rank": 0, "token_str": "<unk>"], ["rank": 1, "token_str": "<s>"], ["rank": 2, "token_str": "[INST]"]],
+        ]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tekken-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONSerialization.data(withJSONObject: tekken).write(to: url)
+        let tokenizer = try TekkenTokenizer(url: url)
+        try expect(tokenizer.specialTokenID("[INST]") == 2 && tokenizer.specialTokenID("[TRANSCRIBE]") == nil)
+        try expect(tokenizer.encode("abc") == [6, 5], "'ab' has the lower rank, so it merges first: ab + c")
+        try expect(tokenizer.encode("ab c") == [6, 8, 5])
+        try expect(tokenizer.decode([1, 2, 6, 8, 5]) == "ab c", "control tokens are skipped when decoding")
+        try expect(tokenizer.decode([9, 400]).isEmpty, "ids beyond the vocabulary decode to nothing")
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("tekken-\(UUID().uuidString).json")
+        try Data("{}".utf8).write(to: missing)
+        defer { try? FileManager.default.removeItem(at: missing) }
+        do { _ = try TekkenTokenizer(url: missing); try expect(false, "an empty tekken.json must be rejected") } catch is VoxtralError {}
     }
 
     test("Voxtral: instruction names the language and the corrected words") {
@@ -5004,13 +4919,12 @@ func runTests() async {
         try expect(tailRanges.allSatisfy { $0.count >= 30 * rate }, "every chunk must be at least 30 s, got \(tailRanges.map { $0.count / rate })")
     }
 
-    test("Transcription engine: Voxtral Small by default, Whisper keeps early transcription") {
+    test("Transcription engine: Voxtral Small on 32 GB Macs, Mini on smaller ones, configurable") {
         try expect(TranscriptionEngine.current(config: CaptainsLogConfig(), physicalMemory: 32 * 1_073_741_824) == .voxtralSmall)
         try expect(TranscriptionEngine.current(config: CaptainsLogConfig(), physicalMemory: 16 * 1_073_741_824) == .voxtralMini)
-        try expect(TranscriptionEngine.voxtralMini.voxtral == VoxtralTranscriber.mini && TranscriptionEngine.whisper.voxtral == nil)
-        var whisper = CaptainsLogConfig(); whisper.transcriptionEngine = "whisper"
-        try expect(TranscriptionEngine.current(config: whisper) == .whisper)
-        try expect(!TranscriptionEngine.voxtralSmall.supportsEarlyTranscription && TranscriptionEngine.whisper.supportsEarlyTranscription)
+        try expect(TranscriptionEngine.voxtralMini.spec == VoxtralTranscriber.mini && TranscriptionEngine.voxtralSmall.spec == VoxtralTranscriber.small)
+        var mini = CaptainsLogConfig(); mini.transcriptionEngine = "voxtral-mini"
+        try expect(TranscriptionEngine.current(config: mini, physicalMemory: 64 * 1_073_741_824) == .voxtralMini)
     }
 
     test("LLM prompt responsiveness: CLI and app share one bounded Core default") {
@@ -5018,141 +4932,16 @@ func runTests() async {
         try expect(LLM.promptChunkSize(batchSize: 64) == 64)
     }
 
-    test("Recording transcription: admission protects CPU and thermal headroom") {
-        try expect(RecordingTranscription.hasCapacity(load: 1, cores: 8, thermal: .nominal))
-        try expect(!RecordingTranscription.hasCapacity(load: 7, cores: 8, thermal: .nominal))
-        try expect(!RecordingTranscription.hasCapacity(load: 0, cores: 8, thermal: .serious))
-        try expect(!RecordingTranscription.hasCapacity(load: 0, cores: 1, thermal: .nominal))
-    }
-
-    test("Recording transcription: idle admission cannot overlap another native model") {
-        let lifecycle = NativeInferenceLifecycle()
-        try lifecycle.beginOperation()
-        do {
-            try lifecycle.beginOperation(onlyIfIdle: true)
-            try expect(false, "Speculative Whisper must not overlap Qwen or transcription")
-        } catch is NativeInferenceBusy {}
-        lifecycle.endOperation()
-        try lifecycle.beginOperation(onlyIfIdle: true)
-        lifecycle.endOperation()
-    }
-
-    await testAsync("Recording transcription: finalized fixture audio is reused once; unsafe work falls back") {
-        let fixture = URL(fileURLWithPath: "eval/suites/transcribe/history/audio/world-war-z.m4a")
-        let audio = try AVAudioFile(forReading: fixture)
-        let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096)!
-        try audio.read(into: pcm)
-        let calls = LockedValue(0)
-        let expectedFrames = Int64(pcm.frameLength)
-        let early = try RecordingTranscription(requireCachedModel: false, capacity: { true }) { path in
-            let chunk = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-            try expect(chunk.length == expectedFrames, "Only finalized audio reaches inference")
-            calls.set(calls.get() + 1)
-            return "Synthetic fixture transcript"
-        }
-        early.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 0, nativeBuffer: pcm))
-        await early.finish(audioPath: fixture.path, cancelled: false)
-        let prepared = await RecordingTranscription.take(fixture.path)
-        try expect(prepared == "Synthetic fixture transcript" && calls.get() == 1)
-        let consumed = await RecordingTranscription.take(fixture.path)
-        try expect(consumed == nil)
-        let busy = try RecordingTranscription(requireCachedModel: false, capacity: { false }) { _ in
-            try expect(false, "No inference without headroom")
-            return "wrong"
-        }
-        busy.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 0, nativeBuffer: pcm))
-        await busy.finish(audioPath: fixture.path, cancelled: false)
-        let skipped = await RecordingTranscription.take(fixture.path)
-        try expect(skipped == nil, "Unavailable speculation must leave the full-file fallback intact")
-        let cancelled = try RecordingTranscription(requireCachedModel: false, capacity: { true }) { _ in "partial" }
-        cancelled.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 0, nativeBuffer: pcm))
-        await cancelled.finish(audioPath: fixture.path, cancelled: true)
-        let partial = await RecordingTranscription.take(fixture.path)
-        try expect(partial == nil, "Cancelled recording cannot publish partial text")
-        let changedModel = try RecordingTranscription(requireCachedModel: false, capacity: { true }) { _ in "cached" }
-        changedModel.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 0, nativeBuffer: pcm))
-        await changedModel.finish(audioPath: fixture.path, cancelled: false)
-        let wrongModel = await RecordingTranscription.take(fixture.path, model: "different-model")
-        try expect(wrongModel == nil, "A changed model must force ordinary transcription")
-
-    }
-
-    await testAsync("Recording transcription: Stop hands pending tail to processing without waiting") {
-        let fixture = URL(fileURLWithPath: "eval/suites/transcribe/history/audio/world-war-z.m4a")
-        let audio = try AVAudioFile(forReading: fixture)
-        let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096)!
-        try audio.read(into: pcm)
-        let started = LockedValue(false)
-        let release = LockedValue(false)
-        let early = try RecordingTranscription(requireCachedModel: false, capacity: { true }) { _ in
-            started.set(true)
-            while !release.get() { try await Task.sleep(for: .milliseconds(1)) }
-            return "completed tail"
-        }
-        early.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 0, nativeBuffer: pcm))
-        await early.finish(audioPath: fixture.path, cancelled: false)
-        // This point must be reachable while inference still awaits release.
-        while !started.get() { await Task.yield() }
-        release.set(true)
-        let text = await RecordingTranscription.take(fixture.path)
-        try expect(text == "completed tail")
-    }
-
-    await testAsync("Recording transcription: bounded queue absorbs a delayed cold model load") {
-        let fixture = URL(fileURLWithPath: "eval/suites/transcribe/history/audio/world-war-z.m4a")
-        let audio = try AVAudioFile(forReading: fixture)
-        let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096)!
-        try audio.read(into: pcm)
-        let started = LockedValue(false)
-        let release = LockedValue(false)
-        let calls = LockedValue(0)
-        let early = try RecordingTranscription(requireCachedModel: false, capacity: { true }) { _ in
-            calls.set(calls.get() + 1)
-            started.set(true)
-            while !release.get() { try await Task.sleep(for: .milliseconds(1)) }
-            return "chunk"
-        }
-        let buffersPerChunk = Int(ceil(40 * pcm.format.sampleRate / Double(pcm.frameLength)))
-        func appendChunk() {
-            for _ in 0..<buffersPerChunk {
-                early.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: 1, nativeBuffer: pcm))
-            }
-        }
-        appendChunk()
-        while !started.get() { await Task.yield() }
-        // Simulate capture continuing while the first native load is suspended:
-        // one active chunk plus four queued chunks must survive until Stop.
-        for _ in 0..<4 { appendChunk() }
-        await early.finish(audioPath: fixture.path, cancelled: false)
-        release.set(true)
-        let text = await RecordingTranscription.take(fixture.path)
-        try expect(text == "chunk chunk chunk chunk chunk" && calls.get() == 5,
-                   "A slow initial model load must not discard the bounded recording backlog")
-    }
-
     await testAsync("Native shutdown: retained recording model drains before termination") {
         let lifecycle = NativeInferenceLifecycle()
         try lifecycle.beginResource()
         let finished = LockedValue(false)
         let shutdown = Task { await lifecycle.stopAndWait(); finished.set(true) }
-        while Transcriber.shouldContinueDecoding(lifecycle: lifecycle) { await Task.yield() }
+        while VoxtralTranscriber.shouldContinueDecoding(lifecycle: lifecycle) { await Task.yield() }
         try expect(!finished.get())
         lifecycle.endResource()
         await shutdown.value
         try expect(finished.get())
-    }
-
-    await testAsync("Whisper shutdown: callback stops decoding and discards partial output") {
-        let lifecycle = NativeInferenceLifecycle()
-        try lifecycle.beginOperation()
-        try expect(Transcriber.shouldContinueDecoding(lifecycle: lifecycle))
-        let stopping = Task { await lifecycle.stopAndWait() }
-        while Transcriber.shouldContinueDecoding(lifecycle: lifecycle) { await Task.yield() }
-        do { try lifecycle.checkCancellation(); try expect(false, "Partial transcription must be rejected") }
-        catch is CancellationError {}
-        lifecycle.endOperation()
-        await stopping.value
-        try expect(!Transcriber.shouldContinueDecoding(lifecycle: lifecycle))
     }
 
     await testAsync("Native shutdown: reject new operations and wait for active teardown") {
@@ -5477,30 +5266,6 @@ func runTests() async {
     }
 
     // MARK: - RecordingState Tests
-
-    await testAsync("Recorder: standalone capture never starts background inference") {
-        let events = LockedStringArray()
-        let created = LockedValue(0)
-        let operations = RecorderOperations(
-            listInputDevices: { [] },
-            makeEngine: { _ in TestRecorderAudioEngine(events: events) },
-            makeWriter: { _, _ in TestRecorderAudioWriter(events: events) },
-            waitForManualStop: { _ in },
-            makeEarlyTranscription: { created.set(created.get() + 1); return nil }
-        )
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CaptainsLogStandalone-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
-        try await Recorder.record(
-            to: root.appendingPathComponent("standalone.m4a"), duration: nil, deviceUID: nil,
-            stopTrigger: nil, levelCallback: nil, isPaused: { false }, operations: operations
-        )
-        try expect(created.get() == 0, "Standalone cl record must exit without a background native model")
-        try await Recorder.record(
-            to: root.appendingPathComponent("pipeline.m4a"), duration: nil, deviceUID: nil,
-            stopTrigger: nil, levelCallback: nil, isPaused: { false }, earlyTranscription: true, operations: operations
-        )
-        try expect(created.get() == 1, "App and record-and-process clients can explicitly own early work")
-    }
 
     await testAsync("Recorder: selected device, tap writes, pause gating, and session release use injected audio operations") {
         let device = AudioDevice(id: 42, name: "Test microphone", uid: "test-mic")
@@ -6478,11 +6243,12 @@ func runTests() async {
         defer { try? FileManager.default.removeItem(at: root) }
         let original = CaptainsLogConfig.load()
         defer { try? original.save() }
-        let whisper = root.appendingPathComponent("whisper")
-        let bundle = whisper.appendingPathComponent("AudioEncoder.mlmodelc/weights")
-        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-        try Data(repeating: 7, count: 8192).write(to: bundle.appendingPathComponent("weight.bin"))
-        let unrelated = whisper.appendingPathComponent("keep.txt")
+        var config = original
+        config.voxtralModelsDirectory = root.path
+        let small = VoxtralTranscriber.modelFolder(VoxtralTranscriber.small, config: config)
+        try FileManager.default.createDirectory(at: small, withIntermediateDirectories: true)
+        for file in VoxtralTranscriber.small.files { try Data(repeating: 7, count: 8192).write(to: small.appendingPathComponent(file.name)) }
+        let unrelated = small.appendingPathComponent("keep.txt")
         try Data("keep".utf8).write(to: unrelated)
         let qwen = root.appendingPathComponent(LLM.ggufFilename)
         let otherModel = root.appendingPathComponent("other.gguf")
@@ -6490,15 +6256,13 @@ func runTests() async {
         for file in [qwen, otherModel, embedding] {
             try Data(repeating: 3, count: 8192).write(to: file)
         }
-        var config = original
-        config.transcriptionEngine = "whisper"
-        config.whisperModel = "selected-whisper"
-        config.whisperModelFolder = whisper.path
         config.qwenModelId = "selected-qwen"
         config.qwenModelFolder = root.path
         try config.save()
         let usage = try ModelStorage.usage(config: config, embeddingURL: embedding)
-        try expect(usage.count == 3 && usage.allSatisfy { $0.installed && $0.bytes >= 8192 })
+        try expect(usage.map(\.model) == [.voxtralSmall, .voxtralMini, .qwen, .embeddings])
+        try expect(usage.filter { $0.model != .voxtralMini }.allSatisfy { $0.installed && $0.bytes >= 8192 })
+        try expect(usage[1].installed == false)
         try expect(FileManager.default.fileExists(atPath: unrelated.path))
         try expect(FileManager.default.fileExists(atPath: otherModel.path))
         try expect(CaptainsLogConfig.load().qwenModelFolder == root.path)
@@ -6511,7 +6275,7 @@ func runTests() async {
         var config = CaptainsLogConfig()
         config.voxtralModelsDirectory = root.path
         config.transcriptionEngine = "voxtral-small"
-        try expect(ModelStorage.models(config: config) == [.voxtralSmall, .voxtralMini, .qwen, .embeddings])
+        try expect(ModelStorage.Model.allCases == [.voxtralSmall, .voxtralMini, .qwen, .embeddings])
         let missing = try ModelStorage.usage(config: config, embeddingURL: root.appendingPathComponent("e5.gguf"))
         try expect(missing.prefix(2).allSatisfy { !$0.installed })
         let mini = VoxtralTranscriber.modelFolder(VoxtralTranscriber.mini, config: config)
@@ -6524,9 +6288,10 @@ func runTests() async {
         try Data(repeating: 1, count: Int(index.bytes)).write(to: mini.appendingPathComponent(index.name))
         try expect(VoxtralTranscriber.isComplete(index, at: mini.appendingPathComponent(index.name)))
         config.transcriptionEngine = "voxtral-mini"
-        do { try VoxtralTranscriber.delete(VoxtralTranscriber.mini, config: config); try expect(false, "the model in use must not be deleted") } catch {}
-        config.transcriptionEngine = "whisper"
-        try expect(ModelStorage.models(config: config).first == .whisper)
+        var refused = false
+        do { try VoxtralTranscriber.delete(VoxtralTranscriber.mini, config: config) } catch VoxtralError.modelInUse { refused = true }
+        try expect(refused, "the model in use must not be deleted")
+        try expect(FileManager.default.fileExists(atPath: mini.path))
     }
 
     // MARK: - ModelManager Tests
@@ -6555,9 +6320,9 @@ func runTests() async {
 
     test("ModelManager: model state can be set to downloading") {
         let manager = ModelManager()
-        manager.modelState = .downloading(model: "Whisper", progress: 0.5)
+        manager.modelState = .downloading(model: "Voxtral Small", progress: 0.5)
         if case .downloading(let model, let progress) = manager.modelState {
-            try expect(model == "Whisper")
+            try expect(model == "Voxtral Small")
             try expect(progress == 0.5)
         }
     }
@@ -6569,52 +6334,30 @@ func runTests() async {
         try expect(manager.modelState == .ready)
     }
 
-    test("ModelManager: model availability requires directories and Qwen requires a GGUF file") {
+    test("ModelManager: Qwen availability requires a folder with a GGUF file") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
             .appendingPathComponent("CaptainsLogModelAvailability-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
-        let whisperFolder = root.appendingPathComponent("whisper", isDirectory: true)
         let qwenFolder = root.appendingPathComponent("qwen", isDirectory: true)
         let regularFile = root.appendingPathComponent("not-a-folder")
         let missingFolder = root.appendingPathComponent("missing", isDirectory: true)
 
-        try expect(!ModelManager.whisperModelIsDownloaded(config: CaptainsLogConfig()))
         try expect(!ModelManager.qwenModelIsDownloaded(config: CaptainsLogConfig()))
-        try expect(!ModelManager.whisperModelIsDownloaded(
-            config: CaptainsLogConfig(whisperModelFolder: missingFolder.path)
-        ))
         try expect(!ModelManager.qwenModelIsDownloaded(
             config: CaptainsLogConfig(qwenModelFolder: missingFolder.path)
         ))
 
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         try "not a directory".write(to: regularFile, atomically: true, encoding: .utf8)
-        try expect(!ModelManager.whisperModelIsDownloaded(
-            config: CaptainsLogConfig(whisperModelFolder: regularFile.path)
-        ), "A regular file must not satisfy the Whisper model-folder check")
         try expect(!ModelManager.qwenModelIsDownloaded(
             config: CaptainsLogConfig(qwenModelFolder: regularFile.path)
         ), "A regular file must not satisfy the Qwen model-folder check")
 
-        try fm.createDirectory(at: whisperFolder, withIntermediateDirectories: true)
         try fm.createDirectory(at: qwenFolder, withIntermediateDirectories: true)
         let unrelatedFile = qwenFolder.appendingPathComponent("README.txt")
         try "not a model".write(to: unrelatedFile, atomically: true, encoding: .utf8)
-        let whisperConfig = CaptainsLogConfig(whisperModelFolder: whisperFolder.path)
-        try expect(!ModelManager.whisperModelIsDownloaded(config: whisperConfig),
-                   "An empty folder must not bypass incomplete-download recovery")
-        for component in ["MelSpectrogram", "AudioEncoder", "TextDecoder"] {
-            let weight = whisperFolder.appendingPathComponent("\(component).mlmodelc/weights/weight.bin")
-            try fm.createDirectory(at: weight.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if component != "MelSpectrogram" { try Data("synthetic weight marker".utf8).write(to: weight) }
-        }
-        try expect(ModelManager.whisperModelIsDownloaded(config: whisperConfig),
-                   "Mel spectrogram transform may have no learned weight file")
-        try fm.removeItem(at: whisperFolder.appendingPathComponent("TextDecoder.mlmodelc/weights/weight.bin"))
-        try expect(!ModelManager.whisperModelIsDownloaded(config: whisperConfig),
-                   "A missing decoder weight must trigger recovery instead of the launch fast path")
         try expect(!ModelManager.qwenModelIsDownloaded(
             config: CaptainsLogConfig(qwenModelFolder: qwenFolder.path)
         ), "Qwen should remain unavailable until a GGUF model file exists")
@@ -6628,11 +6371,9 @@ func runTests() async {
     await testAsync("ModelManager: downloads missing models with injected operations") {
         let calls = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: { calls.append("clear-stale") },
-            cleanCorruptedMetadata: { calls.append("clean-metadata") },
-            whisperIsDownloaded: { false },
+            speechIsDownloaded: { false },
             qwenIsDownloaded: { false },
-            downloadWhisper: { _ in calls.append("download-whisper") },
+            downloadSpeech: { _ in calls.append("download-speech") },
             downloadQwen: { _ in calls.append("download-qwen") }
         ))
 
@@ -6640,88 +6381,53 @@ func runTests() async {
 
         try expect(manager.modelState == .ready)
         try expect(calls.snapshot() == [
-            "clear-stale", "clean-metadata", "download-whisper", "download-qwen",
+            "download-speech", "download-qwen",
         ])
-    }
-
-    await testAsync("ModelManager: rechecks availability after missing-model recovery") {
-        let repaired = LockedValue(false)
-        let downloaded = LockedValue(false)
-        let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: { repaired.set(true) },
-            whisperIsDownloaded: { repaired.get() }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in downloaded.set(true) }, downloadQwen: { _ in }
-        ))
-        await manager.downloadModelsIfNeeded()
-        try expect(repaired.get() && manager.modelsReady)
-        try expect(!downloaded.get(), "Recovery should not redownload a repaired prepared model")
     }
 
     await testAsync("ModelManager: skips downloads when both models are already available") {
         let calls = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: { calls.append("clear-stale") },
-            cleanCorruptedMetadata: { calls.append("clean-metadata") },
-            whisperIsDownloaded: { calls.append("whisper-ready"); return true },
+            speechIsDownloaded: { calls.append("speech-ready"); return true },
             qwenIsDownloaded: { calls.append("qwen-ready"); return true },
-            downloadWhisper: { _ in calls.append("download-whisper") },
+            downloadSpeech: { _ in calls.append("download-speech") },
             downloadQwen: { _ in calls.append("download-qwen") }
         ))
 
         await manager.downloadModelsIfNeeded()
 
         try expect(manager.modelState == .ready)
-        try expect(calls.snapshot() == ["clear-stale", "whisper-ready", "qwen-ready"])
+        try expect(calls.snapshot() == ["speech-ready", "qwen-ready"])
     }
 
-    await testAsync("ModelManager startup: prepared models bypass slow recovery scan") {
-        let recovery = LockedValue(false)
-        let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: { recovery.set(true); Thread.sleep(forTimeInterval: 0.2) },
-            whisperIsDownloaded: { true }, qwenIsDownloaded: { true },
-            downloadWhisper: { _ in throw CancellationError() },
-            downloadQwen: { _ in throw CancellationError() }
-        ))
-        let start = ContinuousClock.now
-        await manager.downloadModelsIfNeeded()
-        try expect(!recovery.get(), "Normal startup must not traverse cache recovery directories")
-        try expect(start.duration(to: .now) < .milliseconds(100), "Prepared model readiness regressed to recovery-scan latency")
-        try expect(manager.modelsReady)
-    }
-
-    await testAsync("ModelManager: downloads only Qwen when Whisper is already available") {
+    await testAsync("ModelManager: downloads only Qwen when the speech model is already available") {
         let calls = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { true },
+            speechIsDownloaded: { true },
             qwenIsDownloaded: { false },
-            downloadWhisper: { _ in calls.append("download-whisper") },
+            downloadSpeech: { _ in calls.append("download-speech") },
             downloadQwen: { _ in calls.append("download-qwen") }
         ))
 
         await manager.downloadModelsIfNeeded()
 
         try expect(manager.modelState == .ready)
-        try expect(calls.snapshot() == ["download-qwen"], "The available Whisper model must not download again")
+        try expect(calls.snapshot() == ["download-qwen"], "The available speech model must not download again")
     }
 
     await testAsync("ModelManager: publishes each model download's progress") {
         let calls = LockedStringArray()
-        let whisperGate = AsyncTestGate()
+        let speechGate = AsyncTestGate()
         let qwenGate = AsyncTestGate()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false },
+            speechIsDownloaded: { false },
             qwenIsDownloaded: { false },
-            downloadWhisper: { reportProgress in
-                calls.append("download-whisper")
+            downloadSpeech: { reportProgress in
+                calls.append("download-speech")
                 let progress = Progress(totalUnitCount: 4)
                 progress.completedUnitCount = 2
                 reportProgress(progress)
-                await whisperGate.wait()
+                await speechGate.wait()
             },
             downloadQwen: { reportProgress in
                 calls.append("download-qwen")
@@ -6733,59 +6439,33 @@ func runTests() async {
         ))
 
         let download = Task { await manager.downloadModelsIfNeeded() }
-        let whisperProgress = ModelState.downloading(
-            model: "Whisper (speech-to-text)", progress: 0.5)
-        for _ in 0..<100 where manager.modelState != whisperProgress {
+        let speechProgress = ModelState.downloading(
+            model: "Voxtral Small (speech-to-text)", progress: 0.5)
+        for _ in 0..<100 where manager.modelState != speechProgress {
             try await Task.sleep(for: .milliseconds(10))
         }
-        try expect(manager.modelState == whisperProgress)
-        try expect(calls.snapshot() == ["download-whisper"])
+        try expect(manager.modelState == speechProgress)
+        try expect(calls.snapshot() == ["download-speech"])
 
-        await whisperGate.open()
+        await speechGate.open()
         let qwenProgress = ModelState.downloading(
             model: "Qwen 3.5 (text processing)", progress: 0.75)
         for _ in 0..<100 where manager.modelState != qwenProgress {
             try await Task.sleep(for: .milliseconds(10))
         }
         try expect(manager.modelState == qwenProgress)
-        try expect(calls.snapshot() == ["download-whisper", "download-qwen"])
+        try expect(calls.snapshot() == ["download-speech", "download-qwen"])
 
         await qwenGate.open()
         await download.value
         try expect(manager.modelState == .ready)
     }
 
-    test("ModelManager: removes stale Whisper download metadata") {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CaptainsLogModelManagerTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let staleMetadata = root
-            .appendingPathComponent(".cache/huggingface/download/openai_whisper-large-v2", isDirectory: true)
-            .appendingPathComponent("config.json.metadata")
-        let otherMetadata = root
-            .appendingPathComponent(".cache/huggingface/download/openai_whisper-large-v2", isDirectory: true)
-            .appendingPathComponent("generation_config.json.metadata")
-        try FileManager.default.createDirectory(
-            at: staleMetadata.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try "corrupted".write(to: staleMetadata, atomically: true, encoding: .utf8)
-        try "keep".write(to: otherMetadata, atomically: true, encoding: .utf8)
-
-        ModelManager.removeDownloadMetadata(in: root)
-
-        try expect(!FileManager.default.fileExists(atPath: staleMetadata.path))
-        try expect(FileManager.default.fileExists(atPath: otherMetadata.path))
-    }
-
     await testAsync("ModelManager: late progress cannot hide a failed download") {
         let retainedProgress = LockedValue<(@Sendable (Progress) -> Void)?>(nil)
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { reportProgress in
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { reportProgress in
                 retainedProgress.set(reportProgress)
                 throw NSError(domain: "ModelTests", code: 90, userInfo: [
                     NSLocalizedDescriptionKey: "Synthetic download failure",
@@ -6806,9 +6486,8 @@ func runTests() async {
     await testAsync("ModelManager: late progress cannot replace completed model readiness") {
         let retainedProgress = LockedValue<(@Sendable (Progress) -> Void)?>(nil)
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false }, qwenIsDownloaded: { true },
-            downloadWhisper: { reportProgress in
+            speechIsDownloaded: { false }, qwenIsDownloaded: { true },
+            downloadSpeech: { reportProgress in
                 retainedProgress.set(reportProgress)
             }, downloadQwen: { _ in }
         ))
@@ -6822,11 +6501,9 @@ func runTests() async {
 
     await testAsync("ModelManager: interrupted download remains unavailable and retryable") {
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false },
+            speechIsDownloaded: { false },
             qwenIsDownloaded: { true },
-            downloadWhisper: { _ in throw CancellationError() },
+            downloadSpeech: { _ in throw CancellationError() },
             downloadQwen: { _ in }
         ))
 
@@ -6844,11 +6521,9 @@ func runTests() async {
 
     await testAsync("ModelManager: interrupted network download remains unavailable and retryable") {
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false },
+            speechIsDownloaded: { false },
             qwenIsDownloaded: { true },
-            downloadWhisper: { _ in throw URLError(.cancelled) },
+            downloadSpeech: { _ in throw URLError(.cancelled) },
             downloadQwen: { _ in }
         ))
 
@@ -6867,11 +6542,9 @@ func runTests() async {
     await testAsync("ModelManager: ensureModelsDownloaded calls readiness after both downloads") {
         let ready = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { true },
+            speechIsDownloaded: { true },
             qwenIsDownloaded: { true },
-            downloadWhisper: { _ in },
+            downloadSpeech: { _ in },
             downloadQwen: { _ in }
         ))
 
@@ -6886,11 +6559,9 @@ func runTests() async {
     await testAsync("ModelManager: ensureModelsDownloaded does not call readiness after a download failure") {
         let ready = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { true },
+            speechIsDownloaded: { true },
             qwenIsDownloaded: { false },
-            downloadWhisper: { _ in },
+            downloadSpeech: { _ in },
             downloadQwen: { _ in
                 throw NSError(domain: "ModelTests", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "Synthetic Qwen failure",
@@ -6910,11 +6581,9 @@ func runTests() async {
 
     await testAsync("ModelManager: surfaces non-cancellation download failures") {
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false },
+            speechIsDownloaded: { false },
             qwenIsDownloaded: { true },
-            downloadWhisper: { _ in
+            downloadSpeech: { _ in
                 throw NSError(domain: "ModelTests", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "Synthetic download failure",
                 ])
@@ -6930,9 +6599,8 @@ func runTests() async {
         let shouldFail = LockedValue(true)
         let ready = LockedStringArray()
         let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {}, cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { true }, qwenIsDownloaded: { false },
-            downloadWhisper: { _ in },
+            speechIsDownloaded: { true }, qwenIsDownloaded: { false },
+            downloadSpeech: { _ in },
             downloadQwen: { _ in
                 if shouldFail.get() { throw URLError(.notConnectedToInternet) }
             }
@@ -6946,53 +6614,6 @@ func runTests() async {
         }
         try expect(manager.modelsReady && !manager.needsDownload)
         try expect(ready.snapshot() == ["ready"], "Retry must resume work waiting for models")
-    }
-
-    await testAsync("ModelManager: metadata download failure clears stale Whisper config") {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory
-            .appendingPathComponent("CaptainsLogModelMetadataFailure-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-
-        let priorConfigPath = getenv("CAPTAINS_LOG_CONFIG_PATH").map { String(cString: $0) }
-        let isolatedConfigPath = root.appendingPathComponent("config.json").path
-        setenv("CAPTAINS_LOG_CONFIG_PATH", isolatedConfigPath, 1)
-        defer {
-            if let priorConfigPath {
-                setenv("CAPTAINS_LOG_CONFIG_PATH", priorConfigPath, 1)
-            } else {
-                unsetenv("CAPTAINS_LOG_CONFIG_PATH")
-            }
-        }
-
-        try CaptainsLogConfig(
-            dataDir: root.path,
-            whisperModelFolder: "/stale/whisper-model",
-            whisperModel: "synthetic-whisper",
-            qwenModelId: "synthetic-qwen"
-        ).save()
-
-        let manager = ModelManager(dependencies: .init(
-            clearStaleConfig: {},
-            cleanCorruptedMetadata: {},
-            whisperIsDownloaded: { false },
-            qwenIsDownloaded: { true },
-            downloadWhisper: { _ in
-                throw NSError(domain: "ModelTests", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "Corrupted Whisper metadata detected",
-                ])
-            },
-            downloadQwen: { _ in }
-        ))
-
-        await manager.downloadModelsIfNeeded()
-
-        let saved = CaptainsLogConfig.load()
-        try expect(manager.modelState == .error("Corrupted Whisper metadata detected"))
-        try expect(saved.whisperModel == nil, "A metadata failure should clear the stale Whisper model selection")
-        try expect(saved.whisperModelFolder == nil, "A metadata failure should clear the stale Whisper model folder")
-        try expect(saved.qwenModelId == "synthetic-qwen", "Whisper recovery must preserve unrelated model settings")
     }
 
     // MARK: - AppState Tests
@@ -7039,17 +6660,11 @@ func runTests() async {
         let config = ConfigManager(loadContextFiles: false)
         let appState = AppState(config: config)
 
-        appState.whisperModel = "synthetic-whisper"
-        appState.whisperModelFolder = "/tmp/synthetic-whisper"
         appState.qwenModelId = "synthetic-qwen"
         appState.qwenModelFolder = "/tmp/synthetic-qwen.gguf"
 
-        try expect(appState.whisperModel == "synthetic-whisper")
-        try expect(appState.whisperModelFolder == "/tmp/synthetic-whisper")
         try expect(appState.qwenModelId == "synthetic-qwen")
         try expect(appState.qwenModelFolder == "/tmp/synthetic-qwen.gguf")
-        try expect(config.whisperModel == appState.whisperModel)
-        try expect(config.whisperModelFolder == appState.whisperModelFolder)
         try expect(config.qwenModelId == appState.qwenModelId)
         try expect(config.qwenModelFolder == appState.qwenModelFolder)
         try expect(appState.recordingDuration == appState.recording.recordingDuration)
@@ -7307,11 +6922,11 @@ func runTests() async {
                    "Completing setup must save the selected folder before an immediate quit")
 
         let beforeDownload = ConfigManager(loadContextFiles: false)
-        let downloadedModel = root.appendingPathComponent("downloaded-whisper")
+        let downloadedModel = root.appendingPathComponent("downloaded-qwen")
         try FileManager.default.createDirectory(at: downloadedModel, withIntermediateDirectories: true)
-        try CaptainsLogConfig.update { $0.whisperModelFolder = downloadedModel.path }
+        try CaptainsLogConfig.update { $0.qwenModelFolder = downloadedModel.path }
         beforeDownload.completeFirstRun()
-        try expect(CaptainsLogConfig.load().whisperModelFolder == downloadedModel.path,
+        try expect(CaptainsLogConfig.load().qwenModelFolder == downloadedModel.path,
                    "Completing setup without pending edits must preserve a model downloaded during onboarding")
     }
 
@@ -7797,152 +7412,6 @@ func runUpdateTests() async {
 
 }
 
-#if DEBUG
-/// Explicit native regression; never part of the default or --unit suite.
-@MainActor
-func runNativeRecordingBusyCheck() async throws {
-    let fm = FileManager.default
-    let repository = URL(fileURLWithPath: fm.currentDirectoryPath).resolvingSymlinksInPath()
-    func failure(_ message: String) -> NSError {
-        NSError(domain: "NativeRecordingBusyCheck", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-    }
-    func isWithin(_ url: URL, _ root: URL) -> Bool { url.path.hasPrefix(root.path + "/") }
-    guard fm.fileExists(atPath: repository.appendingPathComponent("Package.swift").path),
-          let suppliedConfig = ProcessInfo.processInfo.environment["CAPTAINS_LOG_CONFIG_PATH"] else {
-        throw failure("Run from the repository with an explicit isolated config; default config is forbidden.")
-    }
-    let callerConfig = URL(fileURLWithPath: suppliedConfig).resolvingSymlinksInPath()
-    let permittedRoots = [repository.appendingPathComponent("tmp").resolvingSymlinksInPath(),
-                          URL(fileURLWithPath: "/private/tmp").resolvingSymlinksInPath(), fm.temporaryDirectory.resolvingSymlinksInPath()]
-    guard permittedRoots.contains(where: { isWithin(callerConfig, $0) }) else {
-        throw failure("Caller config must be inside repository tmp or system temporary storage.")
-    }
-    let supplied = try JSONDecoder().decode(CaptainsLogConfig.self, from: Data(contentsOf: callerConfig))
-    guard supplied.schemaVersion == CaptainsLogConfig.currentSchemaVersion,
-          let model = supplied.whisperModel, !model.isEmpty,
-          let folder = supplied.whisperModelFolder else {
-        throw failure("Precondition failed: explicit current-schema cached Whisper model fields are required.")
-    }
-    var directory: ObjCBool = false
-    guard fm.fileExists(atPath: folder, isDirectory: &directory), directory.boolValue else {
-        throw failure("Precondition failed: cached Whisper model folder is unavailable.")
-    }
-    let fixture = repository.appendingPathComponent("eval/suites/transcribe/history/audio/durins-volk.m4a").resolvingSymlinksInPath()
-    guard isWithin(fixture, repository.appendingPathComponent("eval/suites/transcribe").resolvingSymlinksInPath()) else {
-        throw failure("Fixture must resolve inside the repository evaluation directory.")
-    }
-    let owned = fm.temporaryDirectory.appendingPathComponent("CaptainsLogNativeBusy-\(UUID())")
-    let evidence = callerConfig.deletingLastPathComponent().appendingPathComponent("native-busy-\(UUID())")
-    try fm.createDirectory(at: owned.appendingPathComponent("data"), withIntermediateDirectories: true)
-    try fm.createDirectory(at: evidence, withIntermediateDirectories: true)
-    let priorTrace = ProcessInfo.processInfo.environment["CAPTAINSLOG_PERFORMANCE_TRACE"]
-    let trace = evidence.appendingPathComponent("trace.txt")
-    defer {
-        setenv("CAPTAINS_LOG_CONFIG_PATH", suppliedConfig, 1)
-        if let priorTrace { setenv("CAPTAINSLOG_PERFORMANCE_TRACE", priorTrace, 1) }
-        else { unsetenv("CAPTAINSLOG_PERFORMANCE_TRACE") }
-        try? fm.removeItem(at: owned)
-    }
-    // Never copy caller categories, data paths, update preferences, or text-model fields.
-    let config = CaptainsLogConfig(dataDir: owned.appendingPathComponent("data").path,
-                                  whisperModelFolder: folder, whisperModel: model)
-    setenv("CAPTAINS_LOG_CONFIG_PATH", owned.appendingPathComponent("config.json").path, 1)
-    setenv("CAPTAINSLOG_PERFORMANCE_TRACE", trace.path, 1)
-    try config.save()
-    let audio = try AVAudioFile(forReading: fixture)
-    let frameCount = AVAudioFrameCount(ceil(40 * audio.processingFormat.sampleRate))
-    guard let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: frameCount) else {
-        throw failure("Unable to allocate the fixture PCM buffer.")
-    }
-    try audio.read(into: pcm, frameCount: frameCount)
-    guard pcm.frameLength == frameCount, let channel = pcm.floatChannelData?[0] else {
-        throw failure("Fixture must supply forty seconds of readable PCM.")
-    }
-    let rms = AudioLevel.rootMeanSquare(of: UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
-    let recorded = owned.appendingPathComponent("fixture-recording.caf")
-    var writer: AVAudioFile? = try AVAudioFile(forWriting: recorded, settings: pcm.format.settings)
-    try writer?.write(from: pcm)
-    writer = nil
-    var early: RecordingTranscription?
-    var native: Task<String, Error>?
-    var taking: Task<String?, Never>?
-    func waitFor(_ label: String, seconds: TimeInterval, until ready: @Sendable () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
-        while !ready() {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw failure("Timed out waiting for " + label) }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-    do {
-        // Real CPU, thermal, and cached-model checks: no test admission overrides.
-        early = try RecordingTranscription()
-        let nativeFinished = LockedValue(false)
-        let job = Task.detached {
-            defer { nativeFinished.set(true) }
-            return try await Transcriber.transcribe(audioPath: fixture.path)
-        }
-        native = job
-        try await waitFor("ordinary Whisper admission", seconds: 120) {
-            AppPerformanceTrace.hasMarked("whisper-loader Loading models...") || nativeFinished.get()
-        }
-        guard !nativeFinished.get() else {
-            throw failure("Inconclusive: ordinary Whisper ended before the busy request could be submitted.")
-        }
-        // A forty-second buffer finalizes one real PCM chunk immediately. It
-        // goes through the normal worker and native onlyIfIdle path.
-        early!.append(RecorderAudioBuffer(frameLength: Int(pcm.frameLength), rootMeanSquare: rms, nativeBuffer: pcm))
-        try await waitFor("recording-time busy refusal", seconds: 30) {
-            ["recording-chunk-refused-busy", "recording-chunk-refused-capacity", "recording-chunk-refused-model-changed",
-             "recording-chunk-refused-model", "recording-chunk-refused-error", "recording-chunk-refused-cancelled",
-             "recording-chunk-complete"].contains(where: AppPerformanceTrace.hasMarked)
-        }
-        guard AppPerformanceTrace.hasMarked("recording-chunk-refused-busy"),
-              !AppPerformanceTrace.hasMarked("recording-chunk-complete") else {
-            throw failure("Recording-time busy refusal was not established before Stop; precondition refusal or completion is inconclusive.")
-        }
-        AppPerformanceTrace.mark("native-busy-check-before-stop-confirmed")
-        await early!.finish(audioPath: recorded.path, cancelled: false)
-        let takeFinished = LockedValue(false)
-        let pending = Task {
-            defer { takeFinished.set(true) }
-            return await RecordingTranscription.take(recorded.path)
-        }
-        taking = pending
-        try await waitFor("speculative busy refusal", seconds: 30) { takeFinished.get() }
-        let speculative = await pending.value
-        guard speculative == nil,
-              AppPerformanceTrace.hasMarked("recording-chunk-refused-busy"),
-              !AppPerformanceTrace.hasMarked("recording-chunk-complete"),
-              !AppPerformanceTrace.hasMarked("recording-transcript-reused") else {
-            throw failure("Busy admission was not established; capacity/model refusal or speculative completion is inconclusive. Inspect " + trace.path)
-        }
-        try await waitFor("ordinary native fixture completion", seconds: 600) { nativeFinished.get() }
-        let transcript = try await job.value
-        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw failure("Ordinary native Whisper returned no transcript.")
-        }
-        try transcript.write(to: evidence.appendingPathComponent("ordinary-whisper.md"), atomically: true, encoding: .utf8)
-        try "Passed: real Whisper completed; recording chunk refused busy; no speculative output.\n".write(
-            to: evidence.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
-        print("Native recording busy check passed. Evidence: \(evidence.path)")
-    } catch {
-        taking?.cancel()
-        native?.cancel()
-        if let early { await early.finish(audioPath: recorded.path, cancelled: true) }
-        await RecordingTranscription.discard(recorded.path)
-        _ = await taking?.value
-        if let native { _ = await native.result }
-        let reason = AppPerformanceTrace.hasMarked("recording-admission-refused-capacity") ||
-                     AppPerformanceTrace.hasMarked("recording-chunk-refused-capacity")
-            ? "CPU/thermal precondition refused; inconclusive, no bypass.\n" : "Failed/inconclusive: \(error.localizedDescription)\n"
-        try? reason.write(to: evidence.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
-        print("Native busy check did not pass. Evidence: \(evidence.path)")
-        throw error
-    }
-}
-#endif
-
 @MainActor
 func runTrashPermissionRegression() {
     test("AppState: a refused Trash move reports why the paused entry remains") {
@@ -8030,16 +7499,6 @@ func runTrashRetryRegressions() {
 struct TestRunner {
     @MainActor
     static func main() async {
-        if CommandLine.arguments.contains("--native-recording-busy") {
-            #if DEBUG
-            do { try await runNativeRecordingBusyCheck() }
-            catch { fputs("Native recording busy check failed: \(error.localizedDescription)\n", stderr); exit(1) }
-            #else
-            fputs("Native recording busy check requires a DEBUG build.\n", stderr)
-            exit(64)
-            #endif
-            return
-        }
         lightweightUnitOnly = CommandLine.arguments.contains("--unit")
         let testRoot = configureIsolatedTestEnvironment()
         defer {

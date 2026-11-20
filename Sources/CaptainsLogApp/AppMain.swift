@@ -45,7 +45,8 @@ struct CaptainsLogApp: App {
                   let data = try? Data(contentsOf: URL(fileURLWithPath: configPath)),
                   let config = try? JSONDecoder().decode(CaptainsLogConfig.self, from: data),
                   let dataDir = config.dataDir, !dataDir.isEmpty,
-                  config.whisperModelFolder != nil, config.qwenModelFolder != nil else {
+                  VoxtralTranscriber.isDownloaded(TranscriptionEngine.current(config: config).spec, config: config),
+                  config.qwenModelFolder != nil else {
                 fatalError("Performance checks require a valid isolated config and prepared model paths")
             }
         }

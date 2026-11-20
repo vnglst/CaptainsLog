@@ -107,14 +107,6 @@ public final class AppState {
         get { config.corrections }
         set { config.corrections = newValue }
     }
-    public var whisperModel: String {
-        get { config.whisperModel }
-        set { config.whisperModel = newValue }
-    }
-    public var whisperModelFolder: String {
-        get { config.whisperModelFolder }
-        set { config.whisperModelFolder = newValue }
-    }
     public var qwenModelId: String {
         get { config.qwenModelId }
         set { config.qwenModelId = newValue }
@@ -198,10 +190,6 @@ public final class AppState {
         needsFirstRunDisplay = true
     }
     #endif
-
-    func pickWhisperModelFolder() {
-        config.pickWhisperModelFolder()
-    }
 
     func pickQwenModelFolder() {
         config.pickQwenModelFolder()
@@ -401,8 +389,7 @@ public final class AppState {
 
     /// Moves an unused Voxtral model to the Trash.
     public func deleteSpeechModel(_ engine: TranscriptionEngine) throws {
-        guard let spec = engine.voxtral else { return }
-        try VoxtralTranscriber.delete(spec)
+        try VoxtralTranscriber.delete(engine.spec)
     }
 
     public func ensureModelsDownloaded() {

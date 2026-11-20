@@ -103,8 +103,7 @@ public final class RecordingState {
                     deviceUID: deviceUID,
                     stopTrigger: stopTrigger,
                     levelCallback: levelCallback,
-                    isPaused: isPaused,
-                    earlyTranscription: true
+                    isPaused: isPaused
                 )
             }
         )

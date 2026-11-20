@@ -23,11 +23,9 @@ public struct CaptainsLogConfig: Codable, Sendable {
     }
     public var preferredRecordingDeviceUID: String?
     public var dataDir: String?
-    public var whisperModelFolder: String?
-    public var whisperModel: String?
     public var qwenModelId: String?
     public var qwenModelFolder: String?
-    /// `voxtral-small`, `voxtral-mini` or `whisper`; unset picks Voxtral by the Mac's memory.
+    /// `voxtral-small` or `voxtral-mini`; unset picks one by the Mac's memory.
     public var transcriptionEngine: String?
     /// Parent folder for Voxtral models (default: the app's models folder).
     public var voxtralModelsDirectory: String?
@@ -38,8 +36,6 @@ public struct CaptainsLogConfig: Codable, Sendable {
         dataDir: String? = nil,
         preferredRecordingDeviceUID: String? = nil,
         categories: [String]? = nil,
-        whisperModelFolder: String? = nil,
-        whisperModel: String? = nil,
         qwenModelId: String? = nil,
         qwenModelFolder: String? = nil
     ) {
@@ -49,8 +45,6 @@ public struct CaptainsLogConfig: Codable, Sendable {
         self.preferredRecordingDeviceUID = preferredRecordingDeviceUID
         self.dataDir = dataDir
         self.categories = categories
-        self.whisperModelFolder = whisperModelFolder
-        self.whisperModel = whisperModel
         self.qwenModelId = qwenModelId
         self.qwenModelFolder = qwenModelFolder
     }

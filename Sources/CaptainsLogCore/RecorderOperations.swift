@@ -41,10 +41,6 @@ struct RecorderOperations: Sendable {
     var makeEngine: @Sendable (AudioDevice?) throws -> any RecorderAudioEngine
     var makeWriter: @Sendable (URL, RecorderAudioFormat) throws -> any RecorderAudioWriter
     var waitForManualStop: @Sendable (TimeInterval?) async -> Void
-    // Voxtral transcribes after recording; only Whisper can work on finished chunks.
-    var makeEarlyTranscription: @Sendable () -> RecordingTranscription? = {
-        TranscriptionEngine.current().supportsEarlyTranscription ? try? RecordingTranscription() : nil
-    }
 }
 
 private final class RecorderErrorBox: @unchecked Sendable {
@@ -72,7 +68,6 @@ extension Recorder {
         stopTrigger: AsyncStream<Void>?,
         levelCallback: (@Sendable (Float) -> Void)?,
         isPaused: @Sendable @escaping () -> Bool,
-        earlyTranscription: Bool = false,
         operations: RecorderOperations
     ) async throws {
         try Task.checkCancellation()
@@ -83,7 +78,6 @@ extension Recorder {
             operations.listInputDevices().first { $0.uid == uid }
         }
         let engine = try operations.makeEngine(selectedDevice)
-        await RecordingTranscription.discard(url.path)
         try recorderCaptureLifecycle.beginOperation(onlyIfIdle: true)
         let writer: any RecorderAudioWriter
         do { writer = try operations.makeWriter(url, engine.inputFormat) }
@@ -96,19 +90,13 @@ extension Recorder {
             captureClosed = true
         }
         defer { closeCapture() }
-        // Only a caller that owns follow-up processing may retain native work
-        // after capture stops. Standalone recording must remain audio-only.
-        let early = earlyTranscription ? operations.makeEarlyTranscription() : nil
 
         // The audio callback is finished after stopping the engine and removing the tap.
         let tapError = RecorderErrorBox()
         do {
             try engine.installTap(bufferSize: 4096) { buffer in
                 guard !isPaused() else { return }
-                do {
-                    try writer.write(from: buffer)
-                    early?.append(buffer)
-                }
+                do { try writer.write(from: buffer) }
                 catch { tapError.value = error }
 
                 if let levelCallback, let rms = buffer.rootMeanSquare {
@@ -119,7 +107,6 @@ extension Recorder {
             engine.stop()
             engine.removeTap()
             closeCapture()
-            await early?.finish(audioPath: url.path, cancelled: true)
             throw error
         }
 
@@ -129,7 +116,6 @@ extension Recorder {
             engine.stop()
             engine.removeTap()
             closeCapture()
-            await early?.finish(audioPath: url.path, cancelled: true)
             throw Recorder.RecorderError.engineStartFailed(error)
         }
 
@@ -160,8 +146,6 @@ extension Recorder {
 
         closeCapture()
         AppPerformanceTrace.mark("recording-capture-stopped")
-        await early?.finish(audioPath: url.path, cancelled: Task.isCancelled || tapError.value != nil)
-        AppPerformanceTrace.mark("recording-tail-handed-off")
         if let error = tapError.value { throw error }
         if stopTrigger == nil { print("Saved to \(url.path)") }
     }

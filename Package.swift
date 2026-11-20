@@ -12,7 +12,6 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
-        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.1.1"),
         .package(path: "Vendor/swift-transformers"),
         .package(path: "Vendor/swift-huggingface"),
         // Upstream 0.33.0 (7ede4fd6), MLX v0.32.4; Metal sources excluded, see Vendor/README.md.
@@ -25,7 +24,6 @@ let package = Package(
             dependencies: [
                 "llama",
                 "CSQLiteVec",
-                .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "Hub", package: "swift-transformers"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),

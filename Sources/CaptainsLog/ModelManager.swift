@@ -16,13 +16,11 @@ public final class ModelManager {
     ) async throws -> Void
 
     struct Dependencies: Sendable {
-        let clearStaleConfig: @Sendable () -> Void
-        let cleanCorruptedMetadata: @Sendable () -> Void
-        let whisperIsDownloaded: @Sendable () -> Bool
+        let speechIsDownloaded: @Sendable () -> Bool
         let qwenIsDownloaded: @Sendable () -> Bool
-        let downloadWhisper: DownloadOperation
+        let downloadSpeech: DownloadOperation
         let downloadQwen: DownloadOperation
-        var speechModelName: @Sendable () -> String = { "Whisper (speech-to-text)" }
+        var speechModelName: @Sendable () -> String = { VoxtralTranscriber.small.label }
     }
 
     var lifecycle = AppLifecycle()
@@ -49,21 +47,13 @@ public final class ModelManager {
 
     public init() {
         self.dependencies = Dependencies(
-            clearStaleConfig: { Self.clearStaleModelConfig() },
-            cleanCorruptedMetadata: { Self.cleanCorruptedModelMetadata() },
-            whisperIsDownloaded: {
-                TranscriptionEngine.current().voxtral.map { VoxtralTranscriber.isDownloaded($0) } ?? Self.whisperModelIsDownloaded()
-            },
+            speechIsDownloaded: { VoxtralTranscriber.isDownloaded(TranscriptionEngine.current().spec) },
             qwenIsDownloaded: { Self.qwenModelIsDownloaded() },
-            downloadWhisper: { progress in
-                if let spec = TranscriptionEngine.current().voxtral {
-                    try await VoxtralTranscriber.download(spec, progressCallback: progress)
-                } else {
-                    try await Transcriber.download(progressCallback: progress)
-                }
+            downloadSpeech: { progress in
+                try await VoxtralTranscriber.download(TranscriptionEngine.current().spec, progressCallback: progress)
             },
             downloadQwen: { progress in try await LLM.download(progressHandler: progress) },
-            speechModelName: { TranscriptionEngine.current().voxtral?.label ?? "Whisper (speech-to-text)" }
+            speechModelName: { TranscriptionEngine.current().spec.label }
         )
     }
 
@@ -85,30 +75,21 @@ public final class ModelManager {
 
     func downloadModelsIfNeeded() async {
         modelState = .downloading(model: "Initializing…", progress: 0)
-        // These checks walk model and Core ML cache directories. Running them on
-        // the main actor used to make the freshly-rendered record dock unresponsive.
+        // These checks read model folders. Running them on the main actor used to
+        // make the freshly-rendered record dock unresponsive.
         let dependencies = dependencies
         let availability = await Task.detached(priority: .utility) {
-            dependencies.clearStaleConfig()
-            // Recovery scans CoreML's temporary cache and download sidecars. A
-            // prepared model needs only its availability check on normal launch.
-            var whisper = dependencies.whisperIsDownloaded()
-            let qwen = dependencies.qwenIsDownloaded()
-            if !whisper {
-                dependencies.cleanCorruptedMetadata()
-                whisper = dependencies.whisperIsDownloaded()
-            }
-            return (whisper: whisper, qwen: qwen)
+            (speech: dependencies.speechIsDownloaded(), qwen: dependencies.qwenIsDownloaded())
         }.value
 
-        needsDownload = !availability.whisper || !availability.qwen
+        needsDownload = !availability.speech || !availability.qwen
         if !needsDownload {
             modelState = .ready
             return
         }
         do {
-            if !availability.whisper {
-                try await downloadModel(dependencies.speechModelName(), operation: dependencies.downloadWhisper)
+            if !availability.speech {
+                try await downloadModel(dependencies.speechModelName(), operation: dependencies.downloadSpeech)
             }
 
             if !availability.qwen {
@@ -121,14 +102,7 @@ public final class ModelManager {
             if error is CancellationError || error.isNetworkCancellation {
                 modelState = .error("Model download was interrupted. Check your connection and try again.")
             } else {
-                let msg = error.localizedDescription
-                if msg.contains("metadata") || msg.contains("corrupted") {
-                    try? CaptainsLogConfig.update {
-                        $0.whisperModelFolder = nil
-                        $0.whisperModel = nil
-                    }
-                }
-                modelState = .error(msg)
+                modelState = .error(error.localizedDescription)
             }
         }
     }
@@ -147,26 +121,6 @@ public final class ModelManager {
         }
     }
 
-    nonisolated static func whisperModelIsDownloaded(
-        config: CaptainsLogConfig = CaptainsLogConfig.load()
-    ) -> Bool {
-        guard let folder = config.whisperModelFolder,
-              (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        else { return false }
-        // A directory can survive a partial download. The mel transform may have
-        // no learned weights; encoder/decoder weights and all component bundles
-        // are bounded integrity checks before the healthy startup fast path.
-        let root = URL(fileURLWithPath: folder)
-        let bundlesExist = ["MelSpectrogram", "AudioEncoder", "TextDecoder"].allSatisfy { component in
-            (try? root.appendingPathComponent("\(component).mlmodelc")
-                .resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        }
-        return bundlesExist && ["AudioEncoder", "TextDecoder"].allSatisfy { component in
-            FileManager.default.fileExists(atPath: root
-                .appendingPathComponent("\(component).mlmodelc/weights/weight.bin").path)
-        }
-    }
-
     nonisolated static func qwenModelIsDownloaded(
         config: CaptainsLogConfig = CaptainsLogConfig.load()
     ) -> Bool {
@@ -177,27 +131,5 @@ public final class ModelManager {
               files.contains(where: { $0.hasSuffix(".gguf") })
         else { return false }
         return true
-    }
-
-    /// If the saved whisperModelFolder no longer exists on disk, wipe it so WhisperKit
-    /// picks a fresh download location rather than trying to use the stale path.
-    nonisolated private static func clearStaleModelConfig() {
-        let config = CaptainsLogConfig.load()
-        guard let folder = config.whisperModelFolder,
-              !FileManager.default.fileExists(atPath: folder)
-        else { return }
-        try? CaptainsLogConfig.update {
-            $0.whisperModelFolder = nil
-        }
-    }
-
-    /// Recovery is needed only before a missing-model download. Genuine model
-    /// initialization failures recover in shared Core, after a healthy fast path.
-    nonisolated private static func cleanCorruptedModelMetadata() {
-        WhisperModelRecovery.prepareDownload()
-    }
-
-    nonisolated static func removeDownloadMetadata(in whisperRoot: URL, fileManager: FileManager = .default) {
-        WhisperModelRecovery.removeDownloadMetadata(in: whisperRoot, fileManager: fileManager)
     }
 }

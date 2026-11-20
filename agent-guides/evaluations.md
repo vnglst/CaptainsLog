@@ -22,7 +22,7 @@ checks orchestration without inference.
 Each run isolates config/data under a new temporary run directory, pins the selected
 model files and snapshots fixtures. Model overrides use the `CAPTAINS_LOG_EVAL_`
 QWEN_FOLDER, QWEN_FILE, QWEN_LABEL, TRANSCRIPTION_ENGINE (`voxtral-small` by default,
-`voxtral-mini` or `whisper`), VOXTRAL_MODELS_DIRECTORY, WHISPER_FOLDER and WHISPER_MODEL variables;
+`voxtral-mini`) and VOXTRAL_MODELS_DIRECTORY variables;
 `CAPTAINS_LOG_EVAL_RUN_DIR` selects a new run directory. Enrichment dates, times and
 seeds come from its case manifest; the pipeline and other stages retain their
 sampling defaults. Text cases reuse weights sequentially with fresh contexts and
@@ -31,13 +31,13 @@ model job concurrently. The [TNG reference folder](../eval/fixtures/tng-referenc
 contains three personal log scripts aboard the Enterprise, each about ten
 minutes long, in English, Dutch and German, with paired expected outputs.
 The transcription suite includes three owner-reviewed Dutch recordings and one English recording.
-The [fresh transcription baseline](../eval/suites/transcribe/history/baselines/2026-11-05-whisper-large-v2/README.md) measures all four recordings.
+The [2026-11-05 Whisper baseline](../eval/suites/transcribe/history/baselines/2026-11-05-whisper-large-v2/README.md) and the [2026-11-20 model comparison](../eval/suites/transcribe/history/comparisons/2026-11-20-voxtral/README.md) measure all four recordings.
 The [Enterprise pipeline run](../eval/suites/pipeline/history/2026-11-05-enterprise/README.md) covers audio through search. Earlier review rounds live under
 `eval/suites/transcribe/history/`; English
 and German TNG audio are still to be recorded by the owner.
 
 For opt-in native startup and quit performance checks, close the installed app,
-provide the prepared `CAPTAINSLOG_WHISPER_MODEL_FOLDER` and
+provide the prepared `CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY` and
 `CAPTAINSLOG_QWEN_MODEL_FOLDER`, and run
 `make tests-app-performance RUN_DIR=/absolute/new/output`. It uses only eval
 fixtures and fresh isolated config/data, records real native decoding and process
@@ -74,7 +74,7 @@ review includes aligned Word Error Rate (`wer.json`, `wer.md`); the run's
 `transcription-scores.json` contains a word-weighted aggregate. WER counts
 substitutions, deletions and insertions against verbatim spoken words. Unverified
 scripts and legacy references produce explicitly provisional scores until checked
-against the recording; do not copy Whisper output into its own reference.
+against the recording; do not copy model output into its own reference.
 The normalization and alignment policy lives in the transcription review skill.
 
 Evaluation bundles include source and generated text, validation results, model/runtime

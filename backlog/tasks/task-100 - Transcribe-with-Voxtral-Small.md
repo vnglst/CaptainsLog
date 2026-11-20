@@ -4,7 +4,7 @@ title: Transcribe with Voxtral Small
 status: Verify
 assignee: []
 created_date: '2026-11-20T16:51:00Z'
-updated_date: '2026-11-20T17:31:00Z'
+updated_date: '2026-11-20T22:29:00Z'
 labels: []
 dependencies: []
 ordinal: 91000

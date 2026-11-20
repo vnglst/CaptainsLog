@@ -10,7 +10,7 @@ public enum CaptainsLogFileSystemError: LocalizedError {
             return """
             Not enough free disk space to continue.
 
-            CaptainsLog needs at least \(Self.formatBytes(requiredBytes)) free before transcription because Whisper/CoreML may write temporary files. The volume containing \(path) has \(Self.formatBytes(availableBytes)) available.
+            CaptainsLog needs at least \(Self.formatBytes(requiredBytes)) free before transcription because audio conversion may write temporary files. The volume containing \(path) has \(Self.formatBytes(availableBytes)) available.
 
             Free disk space and retry this recording from the transcribing stage.
             """

@@ -180,14 +180,13 @@ final class Evaluator {
         result["transcribe"] = ["language": "auto-detect", "skip_special_tokens": true, "mel_compute": "cpuOnly", "audio_encoder_compute": "cpuAndNeuralEngine", "text_decoder_compute": "cpuAndNeuralEngine"] as EvalItem
         return result
     }
-    /// `voxtral-small` (default), `voxtral-mini` or `whisper`, from CAPTAINS_LOG_EVAL_TRANSCRIPTION_ENGINE.
+    /// `voxtral-small` (default) or `voxtral-mini`, from CAPTAINS_LOG_EVAL_TRANSCRIPTION_ENGINE.
     func transcriptionEngine() -> String {
         tools.environment["CAPTAINS_LOG_EVAL_TRANSCRIPTION_ENGINE"] ?? "voxtral-small"
     }
 
     func transcriptionLabel() -> String {
         switch transcriptionEngine() {
-        case "whisper": tools.environment["CAPTAINS_LOG_EVAL_WHISPER_MODEL"] ?? "openai_whisper-large-v2"
         case "voxtral-mini": "Voxtral-Mini-3B-8bit"
         default: "Voxtral-Small-24B-4bit"
         }
@@ -220,7 +219,7 @@ final class Evaluator {
             // Pin the engine so runs are reproducible and labelled with the model that actually ran.
             config["transcriptionEngine"] = transcriptionEngine()
         }
-        if (pipeline || stages.contains("transcribe")) && transcriptionEngine() != "whisper" {
+        if pipeline || stages.contains("transcribe") {
             let base = tools.environment["CAPTAINS_LOG_EVAL_VOXTRAL_MODELS_DIRECTORY"] ?? NSHomeDirectory() + "/Library/Application Support/CaptainsLog/models"
             let folder = tools.path(base).appendingPathComponent(transcriptionEngine() == "voxtral-mini"
                 ? "voxtral-mini-3b-2507-8bit-dense-encoder" : "voxtral-small-24b-2507-4bit-dense-encoder")
@@ -230,14 +229,6 @@ final class Evaluator {
             models["voxtral"] = ["engine": transcriptionEngine(), "path": folder.path,
                                  "file_bytes": Dictionary(uniqueKeysWithValues: tools.files(folder, recursive: false).map {
                                      ($0.lastPathComponent, ((try? tools.fm.attributesOfItem(atPath: $0.path)[.size]) as? Int) ?? 0) })]
-        }
-        if (pipeline || stages.contains("transcribe")) && transcriptionEngine() == "whisper" {
-            let model = tools.environment["CAPTAINS_LOG_EVAL_WHISPER_MODEL"] ?? "openai_whisper-large-v2"
-            let folder = tools.path(tools.environment["CAPTAINS_LOG_EVAL_WHISPER_FOLDER"] ?? NSHomeDirectory() + "/Library/Caches/CaptainsLog/models/whisper/models/argmaxinc/whisperkit-coreml/\(model)").resolvingSymlinksInPath()
-            var isDirectory: ObjCBool = false
-            try tools.require(tools.fm.fileExists(atPath: folder.path, isDirectory: &isDirectory) && isDirectory.boolValue, "Whisper model folder missing: \(folder.path)")
-            config["whisperModel"] = model; config["whisperModelFolder"] = folder.path
-            models["whisper"] = ["path": folder.path, "model": model, "file_hashes": try tools.hashes(tools.files(folder, recursive: true))]
         }
         metadata["models"] = models; try tools.json(run.appendingPathComponent("config.json"), config)
         tools.environment["CAPTAINS_LOG_CONFIG_PATH"] = run.appendingPathComponent("config.json").path; tools.environment["CAPTAINS_LOG_DATA_DIR"] = run.appendingPathComponent("data").path

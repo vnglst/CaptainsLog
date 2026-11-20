@@ -71,7 +71,7 @@ backlog task edit TASK-1 --status "Complete"  # After your review
 - Keep the CLI usable without Xcode. Use Swift and command-line tools for builds and tests.
 - Test code changes with the affected CLI command and a repository fixture. Reproduce pipeline issues in the CLI before debugging through the UI.
 - After dependency upgrades, new features, or significant refactors, run `make build`, `make tests`, and `make evals-pipeline` on a fixture. Evaluation suites are the quality gate; run them sequentially. For a quick LLM smoke check, run `make evals STAGE=filename`.
-- Never run multiple inference tasks in parallel. WhisperKit and llama.cpp share limited on-device GPU memory. Load Qwen once per pipeline run and reuse it across stages.
+- Never run multiple inference tasks in parallel. Voxtral (MLX) and llama.cpp share limited on-device GPU memory. Load Qwen once per pipeline run and reuse it across stages.
 
 ## Efficient execution
 

@@ -74,13 +74,13 @@ extension Tools {
                   log: "invalid-resume-stage.txt", diagnostic: "--from-stage must be one of")
         try fails(["resume", "--data-dir", local("empty-data").path, "--from-stage", "cleaning"],
                   log: "resume-stage-without-stem.txt", diagnostic: "--from-stage requires a recording stem")
-        let settings = [("dataDir", local("data").path), ("whisperModel", "synthetic/whisper-model"),
-                        ("whisperModelFolder", local("models/whisper").path), ("qwenModelId", "synthetic/eval-model"),
+        let settings = [("dataDir", local("data").path), ("transcriptionEngine", "voxtral-mini"),
+                        ("qwenModelId", "synthetic/eval-model"),
                         ("qwenModelFolder", local("models/qwen").path)]
         for (key, value) in settings { try cli(["config", "set", key, value]) }
         try contains(cli(["config", "show"]).output,
-                     ["dataDir:             " + local("data").path, "whisperModel:        synthetic/whisper-model",
-                      "whisperModelFolder:  " + local("models/whisper").path, "qwenModelId:         synthetic/eval-model",
+                     ["dataDir:             " + local("data").path, "transcriptionEngine: voxtral-mini",
+                      "qwenModelId:         synthetic/eval-model",
                       "qwenModelFolder:     " + local("models/qwen").path], "CLI config show did not return saved isolated values.")
         try cli(["config", "set", "qwenModelFolder", "unset"])
         try contains(cli(["config", "show"]).output, ["qwenModelFolder:     (unset — local GGUF required)"], "CLI config unset did not clear Qwen folder.")
@@ -133,6 +133,9 @@ extension Tools {
             "Sources/CaptainsLog/FieldNotesContentView.swift", "Sources/CaptainsLog/Theme.swift",
             "Sources/CaptainsLog/FieldNotesTheme.swift", "Sources/CaptainsLog/Previews/DesignFixtures.swift", "Sources/CaptainsLogCore/Recorder.swift",
             "Sources/CaptainsLogCore/Transcriber.swift", "Sources/CaptainsLogCore/LLM.swift", "Sources/CaptainsLogCore/Embeddings.swift",
+            // MLX/AVFoundation adapters and the Python-parity tool need the downloaded Voxtral model.
+            "Sources/CaptainsLogCore/Voxtral/VoxtralModel.swift", "Sources/CaptainsLogCore/Voxtral/VoxtralEngine.swift",
+            "Sources/CaptainsLogCore/Voxtral/VoxtralAudio.swift", "Sources/CaptainsLogCore/Voxtral/VoxtralParity.swift",
         ]
         let report = try capture(["xcrun", "llvm-cov", "report"] + objects + sources.filter { !exclusions.contains($0) })
         print("\nDeterministic production coverage scope (excluding SwiftUI, fixtures, and native adapters):\n" + report)

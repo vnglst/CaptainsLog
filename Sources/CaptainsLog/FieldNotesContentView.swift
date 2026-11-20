@@ -1329,7 +1329,7 @@ private struct FieldNotesSettingsView: View {
                                     : "Not downloaded" } ?? "Checking disk usage…")
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            if let engine = model.engine, engine.voxtral != nil {
+                            if let engine = model.engine {
                                 speechModelControls(engine, installed: usage?.installed == true)
                             }
                         }
@@ -1383,7 +1383,7 @@ private struct FieldNotesSettingsView: View {
                     FieldNotesButton(title: "Delete", kind: .secondary) {
                         do {
                             try appState.deleteSpeechModel(engine)
-                            storageMessage = "\(engine.voxtral?.label ?? "Model") moved to the Trash."
+                            storageMessage = "\(engine.spec.label) moved to the Trash."
                         } catch { storageMessage = error.localizedDescription }
                         Task { await refreshModelUsage() }
                     }
@@ -1397,7 +1397,7 @@ private struct FieldNotesSettingsView: View {
         do {
             let snapshot = try await Task.detached(priority: .utility) { () -> ([ModelStorage.Model], TranscriptionEngine, [ModelStorage.Usage]) in
                 let config = CaptainsLogConfig.load()
-                return (ModelStorage.models(config: config), TranscriptionEngine.current(config: config), try ModelStorage.usage(config: config))
+                return (ModelStorage.Model.allCases, TranscriptionEngine.current(config: config), try ModelStorage.usage(config: config))
             }.value
             (modelList, activeEngine, modelUsage) = snapshot
         } catch { storageMessage = error.localizedDescription }
@@ -1532,7 +1532,6 @@ private struct ThirdPartyNoticesView: View {
                     notice("Open-source software", "CaptainsLog includes Swift packages, sqlite-vec, llama.cpp, and LLVM OpenMP. Their license texts are bundled with the app.", url: "https://github.com/ggml-org/llama.cpp")
                     notice("Voxtral Small 24B · Apache-2.0", "Downloaded separately; this MLX 4-bit build is a community conversion of Mistral's Voxtral model.", url: "https://huggingface.co/MarkusKaemmerer/Voxtral-Small-24B-2507-4bit-dense-encoder")
                     notice("Voxtral Mini 3B · Apache-2.0", "Downloaded separately; this MLX 8-bit build is a community conversion of Mistral's Voxtral model.", url: "https://huggingface.co/MarkusKaemmerer/Voxtral-Mini-3B-2507-8bit-dense-encoder")
-                    notice("Whisper Large-v2 · Apache-2.0", "Optional fallback; downloaded separately; model weights are not included in the app archive.", url: "https://huggingface.co/openai/whisper-large-v2")
                     notice("Qwen 3.5 9B GGUF · Apache-2.0", "Downloaded separately; this GGUF is a community conversion of the Qwen model.", url: "https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF")
                     notice("multilingual-e5-small GGUF · MIT", "Downloaded separately; this Q8_0 GGUF is a community conversion of the E5 model.", url: "https://huggingface.co/TwinSunsLLC/multilingual-e5-small-gguf")
                     notice("Evaluation examples", "The test corpus includes unofficial Star Trek fan-created examples and readings from published literary works. The respective rights remain with their owners. CaptainsLog is unaffiliated with Star Trek rights holders.", url: "https://github.com/vnglst/CaptainsLog/blob/main/THIRD-PARTY-NOTICES.md")

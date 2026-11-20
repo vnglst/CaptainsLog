@@ -8,7 +8,7 @@ public enum AppPerformanceTrace {
     public static func hasMarked(_ event: String) -> Bool { events.withLock { $0.contains(event) } }
     private static let decoded = Mutex(false)
 
-    public static func firstDecode(_ event: String = "whisper-decode") {
+    public static func firstDecode(_ event: String) {
         #if DEBUG
         let first = decoded.withLock { value in
             guard !value else { return false }; value = true; return true
@@ -24,7 +24,7 @@ public enum AppPerformanceTrace {
         #if DEBUG
         guard let path = ProcessInfo.processInfo.environment["CAPTAINSLOG_PERFORMANCE_TRACE"] else { return }
         events.withLock { _ = $0.insert(event) }
-        if event == "whisper-loader Loading text decoder",
+        if event == "voxtral-loading",
            ProcessInfo.processInfo.environment["CAPTAINSLOG_PERFORMANCE_QUIT_ON_LOAD"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 NotificationCenter.default.post(name: Notification.Name("CaptainsLogPerformanceDecode"), object: nil)

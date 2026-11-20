@@ -36,9 +36,10 @@ let output = URL(fileURLWithPath: args[2], isDirectory: true)
 let fm = FileManager.default
 try fm.createDirectory(at: output, withIntermediateDirectories: true)
 let qwen = env["CAPTAINSLOG_QWEN_MODEL_FOLDER"] ?? ""
-let whisper = env["CAPTAINSLOG_WHISPER_MODEL_FOLDER"] ?? ""
+let voxtral = env["CAPTAINSLOG_VOXTRAL_MODELS_DIRECTORY"] ?? ""
+let voxtralModel = URL(fileURLWithPath: voxtral).appendingPathComponent("voxtral-small-24b-2507-4bit-dense-encoder")
 require(fm.fileExists(atPath: qwen), "Missing prepared Qwen folder")
-require(fm.fileExists(atPath: whisper), "Missing prepared Whisper folder")
+require(fm.fileExists(atPath: voxtralModel.appendingPathComponent("config.json").path), "Missing prepared Voxtral Small folder")
 let fixture = URL(fileURLWithPath: "eval/suites/transcribe/audio/tng-nl01-vrije-dag-enterprise-corrected.m4a")
 require(fm.fileExists(atPath: fixture.path), "Run from the repository root with eval fixtures")
 func sha256(_ path: String) throws -> String {
@@ -49,9 +50,10 @@ func sha256(_ path: String) throws -> String {
 }
 var modelHashes: [String: String] = [:]
 modelHashes["qwen-gguf"] = try sha256(URL(fileURLWithPath: qwen).appendingPathComponent("Qwen_Qwen3.5-9B-Q4_K_M.gguf").path)
-for component in ["AudioEncoder", "MelSpectrogram", "TextDecoder"] {
-    let weight = URL(fileURLWithPath: whisper).appendingPathComponent("\(component).mlmodelc/weights/weight.bin")
-    modelHashes[component] = try sha256(weight.path)
+// Voxtral weights come from a pinned revision; record sizes rather than hashing ~15 GB per run.
+for file in try fm.contentsOfDirectory(atPath: voxtralModel.path) where file.hasSuffix(".safetensors") {
+    let size = (try fm.attributesOfItem(atPath: voxtralModel.appendingPathComponent(file).path)[.size] as? Int) ?? 0
+    modelHashes["voxtral-\(file)-bytes"] = String(size)
 }
 let revisionProcess = Process(); revisionProcess.executableURL = URL(fileURLWithPath: "/usr/bin/git")
 revisionProcess.arguments = ["rev-parse", "HEAD"]
@@ -99,7 +101,7 @@ for mode in modes {
         try fm.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "eval/suites/transcribe/expected/tng-nl01-vrije-dag-enterprise-corrected.md"), to: transcript)
     }
-    let config: [String: Any] = ["schemaVersion": 1, "dataDir": data.path, "whisperModel": "openai_whisper-large-v2", "whisperModelFolder": whisper, "qwenModelId": "Qwen3.5-9B-Q4_K_M", "qwenModelFolder": qwen, "automaticUpdates": false, "automaticUpdateChecks": false]
+    let config: [String: Any] = ["schemaVersion": 1, "dataDir": data.path, "transcriptionEngine": "voxtral-small", "voxtralModelsDirectory": voxtral, "qwenModelId": "Qwen3.5-9B-Q4_K_M", "qwenModelFolder": qwen, "automaticUpdates": false, "automaticUpdateChecks": false]
     let configPath = run.appendingPathComponent("config.json")
     try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]).write(to: configPath)
     let checker = Process()
@@ -118,7 +120,7 @@ for mode in modes {
         let fields = line.split(separator: ":", maxSplits: 1)
         if fields.count == 2 { settings[fields[0].trimmingCharacters(in: .whitespaces)] = fields[1].trimmingCharacters(in: .whitespaces) }
     }
-    require(settings["dataDir"] == data.path && settings["whisperModelFolder"] == whisper && settings["qwenModelFolder"] == qwen, "Loaded config does not match isolated data/model paths")
+    require(settings["dataDir"] == data.path && settings["transcriptionEngine"] == "voxtral-small" && settings["qwenModelFolder"] == qwen, "Loaded config does not match isolated data/model paths")
     let trace = run.appendingPathComponent("trace.txt")
     let process = Process(); process.executableURL = URL(fileURLWithPath: args[1])
     process.arguments = ["-CaptainsLogHasLaunched", "YES"]
@@ -193,7 +195,7 @@ for mode in modes {
         }
         require(startup >= 0 && startup < effectiveStartupLimit, "Startup readiness exceeded \(effectiveStartupLimit) seconds")
         if mode == "processing-close" && quitDuringLoading {
-            require(markers["whisper-loader Loading text decoder"] != nil && markers["quit-request"] != nil && markers["delegate-terminate"] != nil, "Quit must occur during native model initialization")
+            require(markers["voxtral-loading"] != nil && markers["quit-request"] != nil && markers["delegate-terminate"] != nil, "Quit must occur during native model initialization")
             require(close >= 0 && close < 3, "Quit during model initialization exceeded 3 seconds")
             if let bounded = markers["termination-bounded-exit"] {
                 require(markers["termination-capture-closed"].map { $0 <= bounded } == true,
@@ -204,8 +206,8 @@ for mode in modes {
             }
         }
         if mode == "processing-close" && !quitDuringLoading {
-            require((markers["whisper-decode"] != nil || markers["qwen-decode"] != nil) && markers["delegate-terminate"] != nil && markers["termination-drained"] != nil && markers["delegate-reply"] != nil, "Quit must occur during actual native decoding and drain teardown")
-            let decode = markers["whisper-decode"] ?? markers["qwen-decode"]!
+            require((markers["voxtral-decode"] != nil || markers["qwen-decode"] != nil) && markers["delegate-terminate"] != nil && markers["termination-drained"] != nil && markers["delegate-reply"] != nil, "Quit must occur during actual native decoding and drain teardown")
+            let decode = markers["voxtral-decode"] ?? markers["qwen-decode"]!
             require(decode <= markers["quit-request"]! && markers["quit-request"]! <= markers["delegate-terminate"]! && markers["delegate-terminate"]! <= markers["termination-drained"]! && markers["termination-drained"]! <= markers["delegate-reply"]!, "Native shutdown markers are out of order")
             require(close >= 0 && close < 3, "Quit during processing exceeded 3 seconds")
             if env["CAPTAINSLOG_PERFORMANCE_QWEN"] != "1" { require(!fm.fileExists(atPath: data.appendingPathComponent(".pipeline/01-transcribed/2025-01-14-0730.md").path), "Canceled partial transcript must not be saved") }

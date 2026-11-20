@@ -196,8 +196,7 @@ public enum Recorder {
         deviceUID: String? = nil,
         stopTrigger: AsyncStream<Void>? = nil,
         levelCallback: (@Sendable (Float) -> Void)? = nil,
-        isPaused: @Sendable @escaping () -> Bool = { false },
-        earlyTranscription: Bool = false
+        isPaused: @Sendable @escaping () -> Bool = { false }
     ) async throws {
         try await record(
             to: url,
@@ -206,7 +205,6 @@ public enum Recorder {
             stopTrigger: stopTrigger,
             levelCallback: levelCallback,
             isPaused: isPaused,
-            earlyTranscription: earlyTranscription,
             operations: .live
         )
     }
