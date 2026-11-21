@@ -1,9 +1,10 @@
 ---
 id: TASK-94
 title: Progress of download and install
-status: To Do
+status: Complete
 assignee: []
 created_date: '2026-11-08T11:53:00Z'
+updated_date: '2026-11-21T08:09:00Z'
 labels: []
 dependencies: []
 ordinal: 85000

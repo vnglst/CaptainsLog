@@ -1,10 +1,10 @@
 ---
 id: TASK-27
 title: Verify the landing page deployment
-status: To Do
+status: Complete
 assignee: []
-created_date: '2026-10-04 13:10'
-updated_date: '2026-10-09 19:33'
+created_date: 2026-10-04 13:10
+updated_date: '2026-11-21T08:09:00Z'
 labels:
   - distribution
 dependencies: []
