@@ -111,6 +111,11 @@ public struct CaptainsLogConfig: Codable, Sendable {
         return base.appending(path: "CaptainsLog/config.json")
     }
 
+    /// Stored folders may be hand-written as `~/...`; the app has no meaningful working directory.
+    public static func absolutePath(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+
     public static func load() -> CaptainsLogConfig {
         let url = configURL
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -123,6 +128,7 @@ public struct CaptainsLogConfig: Codable, Sendable {
                 migrate(from: config.schemaVersion, to: &config)
                 try? config.save()
             }
+            config.dataDir = config.dataDir.map(absolutePath)
             if let dataDir = config.dataDir, !FileManager.default.fileExists(atPath: dataDir) {
                 Logger.config.warning("Configured dataDir does not exist: \(dataDir)")
             }

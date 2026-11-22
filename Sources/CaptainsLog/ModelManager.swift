@@ -66,7 +66,12 @@ public final class ModelManager {
         if case .downloading = modelState { return }
         modelState = .downloading(model: "Initializing…", progress: 0)
         Task {
-            await downloadModelsIfNeeded()
+            // A speech model selected mid-run was not part of this run's availability check.
+            var selected: String
+            repeat {
+                selected = dependencies.speechModelName()
+                await downloadModelsIfNeeded()
+            } while dependencies.speechModelName() != selected
             let callbacks = readyCallbacks
             readyCallbacks.removeAll()
             if modelsReady { callbacks.forEach { $0() } }

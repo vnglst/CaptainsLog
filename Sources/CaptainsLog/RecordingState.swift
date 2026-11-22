@@ -77,6 +77,8 @@ public final class RecordingState {
     private let dependencies: Dependencies
 
     public var isRecording: Bool { lifecycle.isRecording }
+    /// The stem whose audio file is still being written; the pipeline must not touch it yet.
+    private(set) var activeStem: String?
 
     #if DEBUG
     func applyDesignFixture(isPaused: Bool, duration: TimeInterval, audioLevel: Float) {
@@ -221,6 +223,8 @@ public final class RecordingState {
                 suffix += 1
             }
             let audioURL = audioDirectory.appendingPathComponent("\(stem).m4a")
+            activeStem = stem
+            defer { activeStem = nil }
             let box = audioLevelBox
             let flag = pauseFlag
             try await dependencies.record(

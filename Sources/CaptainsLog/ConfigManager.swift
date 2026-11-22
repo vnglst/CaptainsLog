@@ -13,6 +13,8 @@ enum FirstRunPresentationPolicy {
 @Observable
 public final class ConfigManager {
     public var dataDir: String {
+        // Pending context edits belong to the folder they were typed for.
+        willSet { flushContextSave() }
         didSet {
             // A folder choice must survive an immediate setup completion and quit.
             // Merge only this field so background model downloads keep their settings.
@@ -28,8 +30,9 @@ public final class ConfigManager {
             catch { logWarning("Failed to save categories: \(error.localizedDescription)") }
         }
     }
-    public var personalContext: String { didSet { scheduleContextSave() } }
-    public var corrections: String { didSet { scheduleContextSave() } }
+    // Only user edits are saved: a reload that failed to read a file must not overwrite it.
+    public var personalContext: String { didSet { if !isReloadingContext { scheduleContextSave() } } }
+    public var corrections: String { didSet { if !isReloadingContext { scheduleContextSave() } } }
     public var qwenModelId: String { didSet { scheduleConfigSave() } }
     public var qwenModelFolder: String { didSet { scheduleConfigSave() } }
 
@@ -43,6 +46,7 @@ public final class ConfigManager {
     private var configSaveTask: Task<Void, Never>?
     private var contextSaveTask: Task<Void, Never>?
     private var contextFilesLoaded: Bool
+    private var isReloadingContext = false
     private let dataDirectoryPicker: (URL?) -> URL?
 
     public convenience init(loadContextFiles: Bool = true) {
@@ -81,52 +85,66 @@ public final class ConfigManager {
         fputs("Warning: \(message)\n", stderr)
     }
 
-    /// Trailing-edge debounce for config.json fields.
-    private func scheduleConfigSave() {
-        configSaveTask?.cancel()
-        configSaveTask = Task { [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: 300_000_000)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, let self else { return }
-            do {
-                try CaptainsLogConfig.update { cfg in
-                    cfg.dataDir = self.dataDir
-                    cfg.categories = self.categories
-                    cfg.qwenModelId = self.qwenModelId.isEmpty ? nil : self.qwenModelId
-                    cfg.qwenModelFolder = self.qwenModelFolder.isEmpty ? nil : self.qwenModelFolder
-                }
-            } catch {
-                self.logWarning("Failed to save config: \(error.localizedDescription)")
-            }
+    /// Writes debounced edits now; termination calls this so the last keystrokes survive quitting.
+    public func flushPendingSaves() {
+        flushConfigSave()
+        flushContextSave()
+    }
+
+    /// Trailing-edge debounce: the task only delays the flush.
+    private static func debounced(_ flush: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            flush()
         }
     }
 
-    /// Trailing-edge debounce for context markdown files.
+    private func scheduleConfigSave() {
+        configSaveTask?.cancel()
+        configSaveTask = Self.debounced { [weak self] in self?.flushConfigSave() }
+    }
+
+    private func flushConfigSave() {
+        guard let task = configSaveTask else { return }
+        task.cancel()
+        configSaveTask = nil
+        do {
+            try CaptainsLogConfig.update { cfg in
+                cfg.dataDir = dataDir
+                cfg.categories = categories
+                cfg.qwenModelId = qwenModelId.isEmpty ? nil : qwenModelId
+                cfg.qwenModelFolder = qwenModelFolder.isEmpty ? nil : qwenModelFolder
+            }
+        } catch {
+            logWarning("Failed to save config: \(error.localizedDescription)")
+        }
+    }
+
     private func scheduleContextSave() {
         contextSaveTask?.cancel()
-        contextSaveTask = Task { [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: 300_000_000)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, let self else { return }
-            let cfg = CaptainsLogConfig().withDataDir(self.dataDir)
-            do {
-                try cfg.writePersonalInfo(self.personalContext)
-                try cfg.writeCorrections(self.corrections)
-            } catch {
-                self.logWarning("Failed to save context files in \(cfg.contextDir().path): \(error.localizedDescription)")
-            }
+        contextSaveTask = Self.debounced { [weak self] in self?.flushContextSave() }
+    }
+
+    private func flushContextSave() {
+        guard let task = contextSaveTask else { return }
+        task.cancel()
+        contextSaveTask = nil
+        let cfg = CaptainsLogConfig().withDataDir(dataDir)
+        do {
+            try cfg.writePersonalInfo(personalContext)
+            try cfg.writeCorrections(corrections)
+        } catch {
+            logWarning("Failed to save context files in \(cfg.contextDir().path): \(error.localizedDescription)")
         }
     }
 
     /// Reload context fields from the markdown files at the current dataDir.
     public func reloadContextFiles() {
+        flushContextSave()
         let cfg = CaptainsLogConfig().withDataDir(dataDir)
+        isReloadingContext = true
+        defer { isReloadingContext = false }
         personalContext = cfg.readPersonalInfo() ?? ""
         corrections = Self.loadSpellingPairs(cfg)
         contextFilesLoaded = true
@@ -165,9 +183,8 @@ public final class ConfigManager {
 
     public func pickDataDirectory() {
         guard ProcessInfo.processInfo.environment["CAPTAINSLOG_DEMO_MODE"] != "1" else { return }
-        let configuredPath = (dataDir as NSString).expandingTildeInPath
         var isDirectory: ObjCBool = false
-        let currentDirectory = URL(fileURLWithPath: configuredPath, isDirectory: true)
+        let currentDirectory = URL(fileURLWithPath: dataDir, isDirectory: true)
         let initialDirectory: URL? =
             FileManager.default.fileExists(atPath: currentDirectory.path, isDirectory: &isDirectory)
                 && isDirectory.boolValue

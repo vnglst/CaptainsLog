@@ -1434,9 +1434,10 @@ private struct FieldNotesSettingsView: View {
                     Task { await appState.updates.check() }
                 }
                 FieldNotesButton(title: appState.updates.needsRestart ? "Restart app" : "Install update", kind: .primary,
-                    isDisabled: (appState.updates.availableVersion == nil && !appState.updates.needsRestart)
-                        || appState.updates.isChecking || appState.updates.isInstalling || appState.updates.isRestarting
-                        || !appState.canInstallUpdate) {
+                    isDisabled: appState.updates.needsRestart
+                        ? !appState.lifecycle.canRestartForUpdate
+                        : appState.updates.availableVersion == nil || appState.updates.isChecking
+                            || appState.updates.isInstalling || !appState.canInstallUpdate) {
                     if appState.updates.needsRestart { appState.updates.restart() }
                     else { Task { await appState.installUpdate() } }
                 }

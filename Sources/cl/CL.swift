@@ -607,7 +607,7 @@ struct ConfigSet: AsyncParsableCommand {
             let enabled = v.map { $0 == "true" }
             if key == "automaticUpdates" { cfg.automaticUpdates = enabled }
             else { cfg.automaticUpdateChecks = enabled }
-        case "dataDir": cfg.dataDir = v
+        case "dataDir": cfg.dataDir = v.map(CaptainsLogConfig.absolutePath)
         case "transcriptionEngine":
             guard v == nil || v.flatMap(TranscriptionEngine.init(rawValue:)) != nil else {
                 throw ValidationError("transcriptionEngine must be one of \(TranscriptionEngine.allCases.map(\.rawValue).joined(separator: ", ")), or unset.")

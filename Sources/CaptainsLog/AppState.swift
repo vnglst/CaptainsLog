@@ -29,7 +29,6 @@ public final class AppState {
     public let directoryWatcher: DirectoryWatcher
     public let search: SearchManager
     private let moveToTrash: (URL) throws -> Void
-    private var deletionError: String?
     private var entryLoadGeneration = 0
     private let entryLoader: @Sendable (String) -> [LogEntry]
     public var lifecycle: AppLifecycle { processing.lifecycle }
@@ -52,13 +51,21 @@ public final class AppState {
             if entry.stem == processing.processingStem {
                 copy.stage = processing.processingStage
                 copy.isActive = true
+            } else if entry.stem == recording.activeStem {
+                copy.stage = .recording
+                copy.isActive = true
             }
             return copy
         }
     }
 
     var pendingEntries: [LogEntry] {
-        entries.filter { $0.stage != .done }
+        entries.filter { $0.stage != .done && $0.stem != recording.activeStem }
+    }
+
+    /// The pipeline owns the entry, or its audio file is still being recorded.
+    private func isEntryBusy(stem: String) -> Bool {
+        processing.ownsEntry(stem: stem) || stem == recording.activeStem
     }
 
     // MARK: - Computed Properties (passthroughs)
@@ -66,8 +73,13 @@ public final class AppState {
     public var stage: AppStage { processing.stage }
     public var audioLevel: Float { recording.audioLevel }
     public var recordingDuration: TimeInterval { recording.recordingDuration }
-    public var statusMessage: String { deletionError ?? lifecycle.statusMessage }
-    public var errorMessage: String? { deletionError ?? lifecycle.processingError ?? lifecycle.recordingError }
+    /// Live work outranks the result of an earlier Trash action.
+    public var statusMessage: String {
+        (lifecycle.hasActivity ? nil : lifecycle.deletionError) ?? lifecycle.statusMessage
+    }
+    public var errorMessage: String? {
+        lifecycle.deletionError ?? lifecycle.processingError ?? lifecycle.recordingError
+    }
     public var modelState: ModelState { models.modelState }
     public var inputDevices: [AudioDevice] { recording.inputDevices }
     public var selectedDeviceUID: String? {
@@ -202,7 +214,6 @@ public final class AppState {
         config.pickDataDirectory()
         loadEntries()
         directoryWatcher.startWatching(dataDir: config.dataDir)
-        config.reloadContextFiles()
         search.updateQuery("", dataDir: config.dataDir)
     }
 
@@ -268,7 +279,7 @@ public final class AppState {
     }
 
     func resumeProcessing(stem: String, fromStage: Pipeline.Stage? = nil) {
-        guard lifecycle.canStartWork else { return }
+        guard lifecycle.canStartWork, stem != recording.activeStem else { return }
         processing.resumeEntry(
             stem: stem,
             fromStage: fromStage,
@@ -343,7 +354,7 @@ public final class AppState {
         if !modelsReady { ensureModelsDownloaded() }
     }
 
-    func canDeleteEntry(stem: String) -> Bool { !processing.ownsEntry(stem: stem) }
+    func canDeleteEntry(stem: String) -> Bool { !isEntryBusy(stem: stem) }
 
     public func deleteEntry(stem: String, slug: String?) {
         guard canDeleteEntry(stem: stem) else { return }
@@ -352,7 +363,7 @@ public final class AppState {
             slug: slug,
             dataDir: config.dataDir
         )
-        deletionError = nil
+        lifecycle.send(.deletionFailed(nil))
         let root = URL(fileURLWithPath: config.dataDir)
         // Keep the entry's identity until its content has moved successfully,
         // so a refused move can be retried without orphaning named artifacts.
@@ -373,7 +384,7 @@ public final class AppState {
                    !FileManager.default.fileExists(atPath: path) {
                     continue
                 }
-                deletionError = "Couldn’t move \(URL(fileURLWithPath: path).lastPathComponent) to the Trash: \(error.localizedDescription)"
+                lifecycle.send(.deletionFailed("Couldn’t move \(URL(fileURLWithPath: path).lastPathComponent) to the Trash: \(error.localizedDescription)"))
                 break
             }
         }
@@ -416,10 +427,7 @@ public final class AppState {
         ensureModelsDownloaded()
         await Task.yield()
         async let deviceRefresh: Void = recording.refreshDevicesInBackground()
-        let dataDir = config.dataDir
-        let loader = entryLoader
-        let entryLoadingTask = Task.detached(priority: .utility) { loader(dataDir) }
-        entries = await entryLoadingTask.value
+        await reloadEntries()
         await deviceRefresh
         configureDirectoryWatcher()
         AppPerformanceTrace.mark("bootstrap-ready")
@@ -439,15 +447,17 @@ public final class AppState {
 
     /// Reloads entries off the main thread; a newer reload supersedes older results.
     func refreshEntries() {
+        Task { [weak self] in await self?.reloadEntries() }
+    }
+
+    private func reloadEntries() async {
         entryLoadGeneration += 1
         let generation = entryLoadGeneration
         let dataDir = config.dataDir
         let loader = entryLoader
-        Task { @MainActor [weak self] in
-            let loaded = await Task.detached(priority: .utility) { loader(dataDir) }.value
-            guard let self, self.entryLoadGeneration == generation else { return }
-            self.entries = loaded
-        }
+        let loaded = await Task.detached(priority: .utility) { loader(dataDir) }.value
+        guard entryLoadGeneration == generation else { return }
+        entries = loaded
     }
 
 }

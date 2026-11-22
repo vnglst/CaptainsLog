@@ -63,6 +63,7 @@ struct CaptainsLogApp: App {
         _appState = CLState(wrappedValue: state)
         appDelegate.prepareForTermination = {
             AppPerformanceTrace.mark("termination-preparing")
+            state.config.flushPendingSaves()
             async let processing: Void = state.processing.stopForTermination()
             async let recording: Void = state.recording.stopForTermination()
             async let search: Void = state.search.stopForTermination()

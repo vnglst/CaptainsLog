@@ -29,7 +29,7 @@ public final class AppLifecycle {
         case workerStarted, processingStarted(String), processingCompleted(String)
         case processingProgress(String, Pipeline.Stage)
         case processingFailed(String, String), processingInterrupted, processingPaused, workerDrained, queueCompleted
-        case outputsDeleted
+        case outputsDeleted, deletionFailed(String?)
         case updateChecking(Bool), updateInstalling(Bool), updateRestarting(Bool), updateNeedsRestart(Bool)
         case terminating
     }
@@ -43,6 +43,8 @@ public final class AppLifecycle {
     private(set) var processingMessage = "Ready to record"
     private(set) var processingError: String?
     private(set) var processingStem: String?
+    /// The last Trash action's failure; new work clears it.
+    private(set) var deletionError: String?
     private(set) var ownedStem: String?
     private(set) var queue: [QueuedProcessing] = []
     private(set) var failedEntries: [String: String] = [:]
@@ -63,12 +65,11 @@ public final class AppLifecycle {
     }
     var canStartWork: Bool { !isTerminating && !updateInstalling && !updateNeedsRestart }
     var canStartRecording: Bool { canStartWork && !isRecording }
-    var canInstallUpdate: Bool {
-        canStartWork && !updateChecking && !isRecording && !hasScheduledWork && !isProcessing && modelState == .ready
-    }
-    var canChangeDataDirectory: Bool {
-        !isRecording && !hasScheduledWork && !isProcessing && processingStem == nil
-    }
+    private var isIdle: Bool { !isRecording && !hasScheduledWork && !isProcessing }
+    var canInstallUpdate: Bool { canStartWork && !updateChecking && isIdle && modelState == .ready }
+    /// A pending restart blocks new work, so it cannot share `canInstallUpdate`'s `canStartWork` gate.
+    var canRestartForUpdate: Bool { updateNeedsRestart && !updateRestarting && !isTerminating && isIdle }
+    var canChangeDataDirectory: Bool { isIdle && processingStem == nil }
 
     /// A single projection used in Logs, Settings and the menu, including waiting
     /// work. Recording remains visible independently while the pipeline runs.
@@ -138,6 +139,7 @@ public final class AppLifecycle {
         case .recordingStarted:
             guard canStartRecording else { return }
             recording = .recording
+            deletionError = nil
             if processingStage == .error && processingError == recordingError {
                 processingError = nil
                 processingStage = .idle
@@ -176,7 +178,9 @@ public final class AppLifecycle {
         case .processingMessage(let message): processingMessage = message
         case .processingError(let error): processingError = error
         case .processingStem(let stem): processingStem = stem
-        case .workerStarted: worker = .running
+        case .workerStarted:
+            worker = .running
+            deletionError = nil
         case .processingStarted(let stem):
             queue.removeAll { $0.stem == stem }
             ownedStem = stem
@@ -205,6 +209,8 @@ public final class AppLifecycle {
             processingStage = .idle
             processingMessage = "Paused"
         case .queueCompleted:
+            // Failure and interruption leave the stage idle; keep their message.
+            guard processingStage != .idle else { return }
             processingStage = .done
             processingMessage = "Done"
         case .processingPaused:
@@ -226,6 +232,7 @@ public final class AppLifecycle {
         case .updateInstalling(let value): updateInstalling = value
         case .updateRestarting(let value): updateRestarting = value
         case .updateNeedsRestart(let value): updateNeedsRestart = value
+        case .deletionFailed(let message): deletionError = message
         case .terminating: isTerminating = true
         }
     }

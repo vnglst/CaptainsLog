@@ -4629,8 +4629,9 @@ func runTests() async {
         try await Task.sleep(for: .milliseconds(450))
         let configAfterSwitch = CaptainsLogConfig.load()
         try expect(configAfterSwitch.dataDir == alternateDataDir.path, "Selected data folder should persist after switching")
-        try expect(configAfterSwitch.readPersonalInfo() == "", "The alternate folder should retain its own empty context")
-        try expect(configAfterSwitch.readCorrections() == "", "The alternate folder should retain its own empty corrections")
+        // Switching only reads the new folder; absent context files mean empty context.
+        try expect((configAfterSwitch.readPersonalInfo() ?? "").isEmpty, "The alternate folder should retain its own empty context")
+        try expect((configAfterSwitch.readCorrections() ?? "").isEmpty, "The alternate folder should retain its own empty corrections")
     }
 
     await testAsync("Settings: selecting a data folder loads its entries and context; cancel preserves the selection") {
@@ -6864,7 +6865,7 @@ func runTests() async {
 
         appState.batchResumePending()
         let deadline = ContinuousClock.now + .seconds(2)
-        while processing.stage != .done && ContinuousClock.now < deadline {
+        while (resumed.snapshot().count < 2 || processing.hasScheduledWork) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
 
@@ -6872,8 +6873,10 @@ func runTests() async {
             resumed.snapshot() == stems.sorted(by: >).map { "\($0):cleaning" },
             "AppState should resume every pending entry from its detected cleaning stage"
         )
-        try expect(processing.stage == .done, "AppState should expose completion after the batch finishes")
-        try expect(processing.statusMessage == "Done", "AppState should expose the completed batch status")
+        // The fixture's failing entry runs last, so the batch must end on its failure, not "Done".
+        try expect(processing.stage != .done, "A batch ending in failure must not report completion")
+        try expect(processing.statusMessage == "Processing failed. Retry available.",
+                   "AppState should expose the batch's final failure")
         let entries = appState.allEntries
         try expect(entries.map(\.stem) == stems.sorted(by: >), "Both entries should remain visible in Logs order after the batch")
         let failedEntry = entries.first { $0.stem == stems[0] }
@@ -7063,6 +7066,7 @@ func runTests() async {
         await runSearchCoverageTests()
         await runCoordinatorCoverageTests()
         await runPipelineOrchestrationCoverageTests()
+        await runAppReviewRegressionTests()
     }
 
     // Print results
@@ -7506,5 +7510,214 @@ struct TestRunner {
             try? FileManager.default.removeItem(at: testRoot)
         }
         await runTests()
+    }
+}
+
+/// Regressions for the app-layer review: each test reproduces one reported action sequence.
+@MainActor
+func runAppReviewRegressionTests() async {
+    func temporaryDirectory(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+    }
+    func readyModels() -> ModelManager {
+        ModelManager(dependencies: .init(speechIsDownloaded: { true }, qwenIsDownloaded: { true },
+                                         downloadSpeech: { _ in }, downloadQwen: { _ in }))
+    }
+    @Sendable func entry(_ stem: String) -> LogEntry {
+        LogEntry(stem: stem, slug: nil, displayName: stem, path: "", summary: nil,
+                 tags: [], projects: [], frontmatterTime: nil, stage: .done)
+    }
+    @Sendable func result(for stem: String) -> Pipeline.Result {
+        Pipeline.Result(audioPath: "\(stem).m4a", transcriptPath: "\(stem).transcript.md",
+                        cleanedPath: "\(stem).cleaned.md", renamedPath: "\(stem).renamed.md",
+                        enrichedPath: "\(stem).enriched.md", slug: stem, category: .personal)
+    }
+
+    await testAsync("ConfigManager: reloading an unreadable context file never overwrites it") {
+        let fm = FileManager.default
+        let root = temporaryDirectory("ContextReload")
+        defer { try? fm.removeItem(at: root) }
+        let contextFile = CaptainsLogConfig().withDataDir(root.path).personalInfoURL()
+        try fm.createDirectory(at: contextFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Latin-1 "Darmok at Tanagra, Picard and Dathon" with an accented byte that is not UTF-8.
+        let latin1 = Data("Darmok at Tanagra \u{E9}".data(using: .isoLatin1)!)
+        try latin1.write(to: contextFile)
+        let config = ConfigManager(loadContextFiles: false)
+        let original = config.dataDir
+        defer { config.dataDir = original }
+        config.dataDir = root.path
+        try await Task.sleep(for: .milliseconds(450))
+        try expect(try Data(contentsOf: contextFile) == latin1, "Reloading must not rewrite the user's context file")
+    }
+
+    await testAsync("AppState startup: a slow initial library load cannot replace a newer list") {
+        let gate = DispatchSemaphore(value: 0)
+        let calls = LockedStringArray()
+        let state = AppState(config: ConfigManager(loadContextFiles: false), models: readyModels(),
+                             entryLoader: { _ in
+                                 calls.append("load")
+                                 if calls.snapshot().count == 1 { gate.wait(); return [entry("2025-01-14-0700-stale")] }
+                                 return [entry("2025-01-14-0800-fresh")]
+                             })
+        let bootstrap = Task { await state.bootstrap() }
+        defer { gate.signal() }
+        for _ in 0..<1000 where calls.snapshot().isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        state.loadEntries()
+        gate.signal()
+        await bootstrap.value
+        state.directoryWatcher.stopWatching()
+        try expect(state.entries.map(\.stem) == ["2025-01-14-0800-fresh"],
+                   "Bootstrap's older listing must not overwrite a newer reload")
+    }
+
+    await testAsync("AppState: the log being recorded is not offered for processing or deletion") {
+        let fm = FileManager.default
+        let root = temporaryDirectory("RecordingPending")
+        defer { try? fm.removeItem(at: root) }
+        let started = LockedValue<URL?>(nil)
+        let processed = LockedStringArray()
+        let recording = RecordingState(dependencies: .init(
+            listInputDevices: { [] }, defaultInputDevice: { nil },
+            record: { destination, _, stop, _, _ in
+                try Data().write(to: destination)
+                started.set(destination)
+                for await _ in stop { break }
+            }
+        ))
+        let processing = ProcessingCoordinator { stem, _, _, _ in
+            processed.append(stem)
+            return result(for: stem)
+        }
+        let config = ConfigManager(loadContextFiles: false)
+        config.dataDir = root.path
+        let state = AppState(config: config, recording: recording, processing: processing, models: readyModels())
+        state.startRecording()
+        for _ in 0..<1000 where started.get() == nil { try await Task.sleep(for: .milliseconds(1)) }
+        guard let audio = started.get() else { throw NSError(domain: "RecordingPending", code: 1) }
+        let stem = audio.deletingPathExtension().lastPathComponent
+        state.loadEntries()
+        try expect(state.entries.contains { $0.stem == stem }, "The open recording is listed by the pipeline")
+        try expect(state.pendingEntries.isEmpty, "The open recording must not count as pending work")
+        try expect(!state.canDeleteEntry(stem: stem), "The open recording must not be moved to the Trash")
+        try expect(state.allEntries.first { $0.stem == stem }.map { EntryRowBehavior(entry: $0).canResume } == false,
+                   "The open recording must not offer Resume processing")
+        state.batchResumePending()
+        state.resumeProcessing(stem: stem)
+        try expect(!processing.isQueued(stem: stem) && processed.snapshot().isEmpty,
+                   "Process pending and Resume must leave the open recording alone")
+        state.stopRecording()
+        for _ in 0..<2000 where processed.snapshot().isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try expect(processed.snapshot() == [stem], "The finished recording must still be processed once")
+        await processing.stopForTermination()
+    }
+
+    await testAsync("AppState: a failed Trash move does not hide later processing status") {
+        let fm = FileManager.default
+        let root = temporaryDirectory("TrashStatus")
+        defer { try? fm.removeItem(at: root) }
+        let stem = "2025-01-14-0830"
+        let transcript = root.appendingPathComponent(".pipeline/01-transcribed/\(stem).md")
+        try fm.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "Darmok and Jalad at Tanagra.".write(to: transcript, atomically: true, encoding: .utf8)
+        let gate = AsyncTestGate()
+        let processing = ProcessingCoordinator { stem, _, _, _ in
+            await gate.wait()
+            return result(for: stem)
+        }
+        let config = ConfigManager(loadContextFiles: false)
+        config.dataDir = root.path
+        let state = AppState(config: config, processing: processing, models: readyModels(), moveToTrash: { _ in
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
+        })
+        state.deleteEntry(stem: stem, slug: nil)
+        try expect(state.errorMessage?.contains("Trash") == true, "The failed move is reported")
+        state.resumeProcessing(stem: "2025-01-14-0930", fromStage: .cleaning)
+        for _ in 0..<1000 where processing.processingStem == nil { try await Task.sleep(for: .milliseconds(1)) }
+        try expect(!state.statusMessage.contains("Trash") && state.errorMessage == nil,
+                   "New work must replace the stale Trash error, got \(state.statusMessage)")
+        await gate.open()
+        await processing.stopForTermination()
+    }
+
+    await testAsync("Processing: a failed recording run is not reported as Done") {
+        let coordinator = ProcessingCoordinator { _, _, _, _ in
+            throw NSError(domain: "Tanagra", code: 1, userInfo: [NSLocalizedDescriptionKey: "Shaka, when the walls fell"])
+        }
+        let drained = LockedValue(false)
+        coordinator.queueProcessing(stem: "2025-01-14-0930")
+        coordinator.startProcessing(dataDir: temporaryDirectory("FailedDrain").path, isRecording: false,
+                                    onProgress: {}, onComplete: { drained.set(true) }, onError: { _ in })
+        for _ in 0..<1000 where !drained.get() { try await Task.sleep(for: .milliseconds(1)) }
+        try expect(drained.get())
+        try expect(coordinator.stage != .done && coordinator.statusMessage == "Processing failed. Retry available.",
+                   "A failed run must keep its failure status, got \(coordinator.statusMessage)")
+    }
+
+    test("ConfigManager: a home-relative data folder in config.json resolves to an absolute path") {
+        let saved = CaptainsLogConfig.load()
+        defer { try? saved.save() }
+        try CaptainsLogConfig(dataDir: "~/CaptainsLogTildeCheck").save()
+        let config = ConfigManager(loadContextFiles: false)
+        try expect(config.dataDir.hasPrefix("/") && config.dataDir.hasSuffix("/CaptainsLogTildeCheck"),
+                   "Expected an absolute folder, got \(config.dataDir)")
+    }
+
+    test("Updates: Restart app stays available once an update needs a restart") {
+        let lifecycle = AppLifecycle()
+        lifecycle.send(.recordingStarted)
+        lifecycle.send(.updateNeedsRestart(true)) // A check can find an installed update mid-recording.
+        try expect(!lifecycle.canRestartForUpdate, "Restart must wait for the recording to finish")
+        lifecycle.send(.recordingStopped)
+        try expect(!lifecycle.canInstallUpdate && lifecycle.canRestartForUpdate,
+                   "A pending restart must remain clickable")
+        lifecycle.send(.updateRestarting(true))
+        try expect(!lifecycle.canRestartForUpdate, "A restart in progress must not start twice")
+    }
+
+    await testAsync("ModelManager: switching speech models during a download checks the new model afterwards") {
+        let speechReady = LockedValue(true)
+        let speechModel = LockedValue("Voxtral Small (speech-to-text)")
+        let qwenReady = LockedValue(false)
+        let calls = LockedStringArray()
+        let qwenGate = AsyncTestGate()
+        let manager = ModelManager(dependencies: .init(
+            speechIsDownloaded: { speechReady.get() }, qwenIsDownloaded: { qwenReady.get() },
+            downloadSpeech: { _ in calls.append("download-speech"); speechReady.set(true) },
+            downloadQwen: { _ in calls.append("download-qwen"); await qwenGate.wait(); qwenReady.set(true) },
+            speechModelName: { speechModel.get() }
+        ))
+        manager.ensureModelsDownloaded()
+        for _ in 0..<1000 where calls.snapshot().isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        // Settings selects a speech model that is not on disk while Qwen downloads.
+        speechModel.set("Voxtral Mini (speech-to-text)")
+        speechReady.set(false)
+        manager.ensureModelsDownloaded()
+        await qwenGate.open()
+        for _ in 0..<2000 where !(manager.modelsReady && calls.snapshot().count == 2) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        try expect(calls.snapshot() == ["download-qwen", "download-speech"],
+                   "The new selection must download after the in-flight run, got \(calls.snapshot())")
+        try expect(manager.modelsReady)
+    }
+
+    await testAsync("ConfigManager: pending context edits are saved before quitting or switching folders") {
+        let fm = FileManager.default
+        let first = temporaryDirectory("ContextFlushA"), second = temporaryDirectory("ContextFlushB")
+        defer { try? fm.removeItem(at: first); try? fm.removeItem(at: second) }
+        func saved(_ root: URL) -> String? { CaptainsLogConfig().withDataDir(root.path).readPersonalInfo() }
+        let config = ConfigManager(loadContextFiles: false)
+        let original = config.dataDir
+        defer { config.dataDir = original }
+        config.dataDir = first.path
+        config.personalContext = "Darmok at Tanagra: Picard learned the Tamarian narrative."
+        config.flushPendingSaves()
+        try expect(saved(first) == "Darmok at Tanagra: Picard learned the Tamarian narrative.",
+                   "Flushing must write the last edit immediately")
+        config.personalContext = "Temba, his arms wide."
+        config.dataDir = second.path
+        try expect(saved(first) == "Temba, his arms wide.", "A folder switch must keep edits in their own folder")
+        try await Task.sleep(for: .milliseconds(450))
+        try expect(saved(second) == nil, "Edits for the old folder must not leak into the new one")
     }
 }
