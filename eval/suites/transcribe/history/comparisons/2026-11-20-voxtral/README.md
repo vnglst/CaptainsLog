@@ -183,3 +183,9 @@ unrelated Devstral chat template with its own system prompt and must not be rend
   Voxtral transcripts used for the two-stage comparison.
 - [`outputs/one-pass/`](outputs/one-pass): audio → cleaned log outputs.
 - [`tools/`](tools): scripts and name lists used to produce and score the outputs.
+- Text-suite outputs behind [Voxtral as text model](#voxtral-as-text-model) were written by `make evals` to
+  each stage's `history/generated/` folder as `2026-11-20_*_Qwen3.5-9B-Q4_K_M_*` and
+  `2026-11-20_*_Voxtral-Small-24B-Q4_K_M_*`: [categorize](../../../../categorize/history/generated),
+  [cleanup](../../../../cleanup/history/generated), [enrich](../../../../enrich/history/generated),
+  [filename](../../../../filename/history/generated). The two `2026-11-20_*_Voxtral-Small-24B-4bit_durins-volk`
+  transcripts in [`transcribe/history/generated/`](../../../generated) come from the same day's Voxtral Small runs.
