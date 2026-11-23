@@ -214,10 +214,12 @@ public actor E5EmbeddingModel: TextEmbeddingModel {
         while start < tokens.count {
             try NativeInferenceLifecycle.shared.checkCancellation()
             let end = min(start + maxTokens, tokens.count)
-            let chunk = tokens[start..<end]
-                .map { tokenToString($0, vocabulary: vocabulary) }
-                .joined()
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Decode the chunk's bytes together; only a character split by the
+            // chunk boundary itself can be incomplete, and it is trimmed.
+            let chunk = String(
+                decoding: tokens[start..<end].flatMap { LLM.tokenBytes($0, vocab: vocabulary) },
+                as: UTF8.self
+            ).trimmingCharacters(in: CharacterSet(charactersIn: "\u{FFFD}").union(.whitespacesAndNewlines))
             if !chunk.isEmpty { result.append(chunk) }
             if end == tokens.count { break }
             start = end - overlap
@@ -240,20 +242,6 @@ public actor E5EmbeddingModel: TextEmbeddingModel {
             tokens.removeSubrange(Int(count)..<tokens.count)
             return tokens
         }
-    }
-
-    private func tokenToString(_ token: llama_token, vocabulary: OpaquePointer?) -> String {
-        var buffer = [CChar](repeating: 0, count: 128)
-        var count = llama_token_to_piece(
-            vocabulary, token, &buffer, Int32(buffer.count), 0, false)
-        if count < 0 {
-            buffer = [CChar](repeating: 0, count: Int(-count))
-            count = llama_token_to_piece(
-                vocabulary, token, &buffer, Int32(buffer.count), 0, false)
-        }
-        guard count > 0 else { return "" }
-        return String(
-            decoding: buffer.prefix(Int(count)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     private static func sha256(of url: URL) throws -> String {

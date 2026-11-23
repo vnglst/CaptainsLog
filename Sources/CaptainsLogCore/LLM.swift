@@ -303,7 +303,7 @@ public enum LLM {
                 llama_sampler_sample(sampler, context, -1)
             },
             isEndToken: { llama_vocab_is_eog(vocab, $0) },
-            tokenString: { tokenToString($0, vocab: vocab) },
+            tokenBytes: { tokenBytes($0, vocab: vocab) },
             decodeToken: { try decode(tokens: [$0], context: context, batchSize: 1) },
             diagnostic: diagnostic
         )
@@ -318,11 +318,13 @@ public enum LLM {
         allocatedContextSize: Int,
         sampleToken: () -> Int32,
         isEndToken: (Int32) -> Bool,
-        tokenString: (Int32) -> String,
+        tokenBytes: (Int32) -> [UInt8],
         decodeToken: (Int32) throws -> Void,
         diagnostic: (@Sendable (String) -> Void)? = nil
     ) throws -> String {
-        var output = ""
+        // Byte-level BPE can split one UTF-8 character across tokens, so decode
+        // the accumulated bytes once rather than each token piece separately.
+        var output: [UInt8] = []
         var reachedEndOfGeneration = false
         for tokenIndex in 0..<generationLimit {
             try NativeInferenceLifecycle.shared.checkCancellation()
@@ -334,10 +336,10 @@ public enum LLM {
                 break
             }
 
-            output += tokenString(token)
+            output += tokenBytes(token)
             try decodeToken(token)
             if (tokenIndex + 1).isMultiple(of: 256) {
-                diagnostic?("Generation still running: \(tokenIndex + 1) token(s) decoded, \(output.utf8.count) output bytes.")
+                diagnostic?("Generation still running: \(tokenIndex + 1) token(s) decoded, \(output.count) output bytes.")
             }
         }
 
@@ -359,7 +361,7 @@ public enum LLM {
             )
         }
 
-        return output
+        return String(decoding: output, as: UTF8.self)
     }
 
     /// Allocates only the context this request needs, bounded by the context length
@@ -483,17 +485,15 @@ public enum LLM {
         return chain
     }
 
-    private static func tokenToString(_ token: llama_token, vocab: OpaquePointer?) -> String {
+    static func tokenBytes(_ token: llama_token, vocab: OpaquePointer?) -> [UInt8] {
         var buffer = [CChar](repeating: 0, count: 256)
-        let count = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
+        var count = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
         if count < 0 {
             buffer = [CChar](repeating: 0, count: Int(-count))
-            let retryCount = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
-            guard retryCount > 0 else { return "" }
-            return String(decoding: buffer.prefix(Int(retryCount)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            count = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
         }
-        guard count > 0 else { return "" }
-        return String(decoding: buffer.prefix(Int(count)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard count > 0 else { return [] }
+        return buffer.prefix(Int(count)).map { UInt8(bitPattern: $0) }
     }
 }
 

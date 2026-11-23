@@ -21,9 +21,7 @@ func resolveDataDir(_ explicit: String? = nil) -> String {
 }
 
 private func defaultDate() -> String {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: Date())
+    DateStamp.string(format: "yyyy-MM-dd")
 }
 
 struct Ping: AsyncParsableCommand {

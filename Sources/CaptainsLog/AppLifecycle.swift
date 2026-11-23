@@ -65,7 +65,7 @@ public final class AppLifecycle {
     }
     var canStartWork: Bool { !isTerminating && !updateInstalling && !updateNeedsRestart }
     var canStartRecording: Bool { canStartWork && !isRecording }
-    private var isIdle: Bool { !isRecording && !hasScheduledWork && !isProcessing }
+    var isIdle: Bool { !isRecording && !hasScheduledWork && !isProcessing }
     var canInstallUpdate: Bool { canStartWork && !updateChecking && isIdle && modelState == .ready }
     /// A pending restart blocks new work, so it cannot share `canInstallUpdate`'s `canStartWork` gate.
     var canRestartForUpdate: Bool { updateNeedsRestart && !updateRestarting && !isTerminating && isIdle }

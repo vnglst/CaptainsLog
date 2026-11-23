@@ -3649,6 +3649,55 @@ func runPipelineOrchestrationCoverageTests() async {
         try expect(unexpectedCalls.snapshot().isEmpty)
     }
 
+    await testAsync("Pipeline: same-day memos with the same generated name keep separate logs") {
+        let first = "2026-07-10-0815", second = "2026-07-10-1415"
+        let root = try makeRoot(stem: first)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent(".pipeline/01-transcribed/\(first).md"),
+            to: root.appendingPathComponent(".pipeline/01-transcribed/\(second).md"))
+        func operations(_ body: String) -> Pipeline.Operations {
+            Pipeline.Operations(
+                transcribe: { _, _ in "unused" },
+                cleanup: { _, _ in body },
+                categorize: { _, _, _ in .professional },
+                filename: { _, date in "\(date)-darmok-briefing.md" },
+                enrich: { cleaned, _, _, _ in "---\nsummary: \(cleaned)\n---\n\n\(cleaned)" }
+            )
+        }
+        let a = try await Pipeline.resume(stem: first, dataDir: root.path, fromStage: .cleaning,
+                                          operations: operations("Tamarian greeting"))
+        let b = try await Pipeline.resume(stem: second, dataDir: root.path, fromStage: .cleaning,
+                                          operations: operations("Tanagra debrief"))
+        try expect(a.slug == "2026-07-10-darmok-briefing.md" && b.slug == "2026-07-10-darmok-briefing-2.md")
+        try expect(try String(contentsOfFile: a.enrichedPath, encoding: .utf8).contains("Tamarian greeting"))
+        try expect(try String(contentsOfFile: b.enrichedPath, encoding: .utf8).contains("Tanagra debrief"))
+        try expect(Pipeline.detectNextStage(stem: second, dataDir: root.path) == .done)
+    }
+
+    await testAsync("Pipeline: forcing an earlier stage replaces stale category, name and log") {
+        let stem = "2026-07-10-0815"
+        let root = try makeRoot(stem: stem)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func operations(_ body: String, _ category: Categorize.Category, _ name: String) -> Pipeline.Operations {
+            Pipeline.Operations(
+                transcribe: { _, _ in "unused" },
+                cleanup: { _, _ in body },
+                categorize: { _, _, _ in category },
+                filename: { _, date in "\(date)-\(name).md" },
+                enrich: { cleaned, _, _, _ in "---\nsummary: \(cleaned)\n---\n\n\(cleaned)" }
+            )
+        }
+        let old = try await Pipeline.resume(stem: stem, dataDir: root.path, fromStage: .cleaning,
+                                            operations: operations("Engine diagnostics", .professional, "warp-core"))
+        let new = try await Pipeline.resume(stem: stem, dataDir: root.path, fromStage: .cleaning,
+                                            operations: operations("Shore leave at Tanagra", .personal, "shore-leave"))
+        try expect(new.category == .personal && new.slug == "2026-07-10-shore-leave.md")
+        try expect(try String(contentsOfFile: new.enrichedPath, encoding: .utf8).contains("Shore leave at Tanagra"))
+        try expect(!FileManager.default.fileExists(atPath: old.enrichedPath), "The old log describes replaced text")
+        try expect(!FileManager.default.fileExists(atPath: old.renamedPath))
+    }
+
     await testAsync("Categories: custom pipeline placement and non-destructive removal use eval audio") {
         let previous = CaptainsLogConfig.load()
         defer { try? previous.save() }
@@ -3876,6 +3925,28 @@ func runPipelineOrchestrationCoverageTests() async {
             try expect(try Data(contentsOf: audioURL) == expectedBytes,
                 "A failed import must not delete the existing destination audio")
         }
+    }
+
+    await testAsync("Pipeline CLI: importing a file whose name is already used keeps both recordings") {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PipelineAudioCollision-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("eval/suites/transcribe/history/audio/durins-volk.m4a")
+        let existing = root.appendingPathComponent("audio/durins-volk.m4a")
+        try FileManager.default.createDirectory(at: existing.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let existingBytes = Data("existing Darmok recording".utf8)
+        try existingBytes.write(to: existing)
+        let operations = Pipeline.Operations(
+            transcribe: { _, _ in "fixture transcript" },
+            cleanup: { _, _ in "fixture cleanup" },
+            categorize: { _, _, _ in .personal },
+            filename: { _, date in "\(date)-import.md" },
+            enrich: { cleaned, _, _, _ in "---\nsummary: x\n---\n\n\(cleaned)" }
+        )
+        let result = try await Pipeline.runCommand(audioInput: fixture.path, dataDir: root.path, operations: operations)
+        try expect(URL(fileURLWithPath: result.audioPath).lastPathComponent == "durins-volk-2.m4a")
+        try expect(try Data(contentsOf: existing) == existingBytes, "An import must not replace another recording")
     }
 
     await testAsync("Resume CLI: auto-detects each stage and only runs remaining fake operations") {
@@ -4973,7 +5044,7 @@ func runTests() async {
                     withUnsafeCurrentTask { $0?.cancel() }
                     return 1
                 },
-                isEndToken: { _ in false }, tokenString: { _ in "partial" },
+                isEndToken: { _ in false }, tokenBytes: { _ in Array("partial".utf8) },
                 decodeToken: { _ in }
             )
         }
@@ -4998,7 +5069,7 @@ func runTests() async {
                     promptTokenCount: prompt, allocatedContextSize: allocated,
                     sampleToken: { sampled += 1; return 1 },
                     isEndToken: { _ in false },
-                    tokenString: { _ in "repeated " },
+                    tokenBytes: { _ in Array("repeated ".utf8) },
                     decodeToken: { _ in decoded += 1 }
                 )
                 try expect(false, "Runaway output must throw rather than return partial text")
@@ -5021,7 +5092,7 @@ func runTests() async {
                 generationLimit: 16, maxTokens: 16, promptTokenCount: 10, allocatedContextSize: 128,
                 sampleToken: { sampled += 1; return 1 },
                 isEndToken: { _ in false },
-                tokenString: { _ in "unfinished " },
+                tokenBytes: { _ in Array("unfinished ".utf8) },
                 decodeToken: { _ in decoded += 1 }
             )
             try expect(false, "A token cap must not turn a truncated response into success")
@@ -5039,7 +5110,7 @@ func runTests() async {
                 generationLimit: 2, maxTokens: maxTokens, promptTokenCount: 2, allocatedContextSize: 4,
                 sampleToken: { tokens.removeFirst() },
                 isEndToken: { $0 == 0 },
-                tokenString: { $0 == 1 ? "complete " : "entry" },
+                tokenBytes: { Array(($0 == 1 ? "complete " : "entry").utf8) },
                 decodeToken: { decoded.append($0) }
             )
             try expect(output == "complete entry" && decoded == [1, 2] && tokens.isEmpty)
@@ -5053,10 +5124,41 @@ func runTests() async {
             generationLimit: 8, maxTokens: 0, promptTokenCount: 8, allocatedContextSize: 16,
             sampleToken: { tokens.removeFirst() },
             isEndToken: { $0 == 0 },
-            tokenString: { $0 == 1 ? "complete " : "entry" },
+            tokenBytes: { Array(($0 == 1 ? "complete " : "entry").utf8) },
             decodeToken: { decoded.append($0) }
         )
         try expect(output == "complete entry" && decoded == [1, 2])
+    }
+
+    test("LLM: a character split across tokens is decoded intact") {
+        let bytes = Array("Tanagra ✨".utf8)
+        var tokens: [Int32] = [1, 2, 0]
+        let output = try LLM.generateTokens(
+            generationLimit: 8, maxTokens: 0, promptTokenCount: 8, allocatedContextSize: 16,
+            sampleToken: { tokens.removeFirst() },
+            isEndToken: { $0 == 0 },
+            tokenBytes: { $0 == 1 ? Array(bytes.prefix(bytes.count - 2)) : Array(bytes.suffix(2)) },
+            decodeToken: { _ in }
+        )
+        try expect(output == "Tanagra ✨" && !output.contains("\u{FFFD}"))
+    }
+
+    test("Enrich: frontmatter without a summary is rejected") {
+        try expect(Enrich.hasSummary("date: \"2026-11-23\"\nsummary: Picard learned the Tamarian story."))
+        try expect(Enrich.hasSummary("tags:\n  - darmok\nsummary: >\n  Picard and Dathon at El-Adrel."))
+        try expect(!Enrich.hasSummary("date: \"2026-11-23\"\ntags:\n  - darmok"))
+        try expect(!Enrich.hasSummary("date: \"2026-11-23\"\nsummary:"))
+        try expect(!Enrich.hasSummary("summary: \"\""))
+    }
+
+    test("DateStamp: machine dates use Gregorian years and ASCII digits") {
+        let date = Date(timeIntervalSince1970: 1_795_000_000)
+        let gregorian = DateStamp.string(date, format: "yyyy")
+        try expect(gregorian.count == 4 && gregorian.hasPrefix("20") && gregorian.allSatisfy(\.isASCII))
+        let buddhist = DateFormatter()
+        buddhist.calendar = Calendar(identifier: .buddhist)
+        buddhist.dateFormat = "yyyy"
+        try expect(buddhist.string(from: date) != gregorian, "The fixture must differ under a Buddhist calendar")
     }
 
     test("LLM: context planning grows with an unbounded rewrite request") {
@@ -7329,6 +7431,19 @@ private func runUpdateManagerTests(fixtures: URL) async {
         await other.runScheduledUpdate { true }
         try expect(harness.events == ["check"] && other.availableVersion == nil && !other.needsRestart)
     }
+
+    await testAsync("UpdateManager: an update installed during a recording does not refuse that recording") {
+        let harness = try UpdateManagerHarness(fixtures: fixtures)
+        harness.installed = true  // Homebrew upgraded the cask outside the app
+        let manager = UpdateManager(dependencies: harness.dependencies())
+        manager.lifecycle.send(.recordingStarted)
+        await manager.check()
+        try expect(!manager.needsRestart && manager.lifecycle.canStartWork,
+                   "Stopping the recording must still be able to queue it")
+        manager.lifecycle.send(.recordingStopped)
+        await manager.runScheduledUpdate { false }
+        try expect(manager.needsRestart, "The restart prompt appears once the app is idle")
+    }
 }
 
 @MainActor
@@ -7548,6 +7663,27 @@ func runAppReviewRegressionTests() async {
         config.dataDir = root.path
         try await Task.sleep(for: .milliseconds(450))
         try expect(try Data(contentsOf: contextFile) == latin1, "Reloading must not rewrite the user's context file")
+    }
+
+    await testAsync("ConfigManager: editing corrections never rewrites an unreadable personal context") {
+        let fm = FileManager.default
+        let root = temporaryDirectory("ContextEcho")
+        defer { try? fm.removeItem(at: root) }
+        let cfg = CaptainsLogConfig().withDataDir(root.path)
+        let contextFile = cfg.personalInfoURL()
+        try fm.createDirectory(at: contextFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let latin1 = Data("Darmok at Tanagra \u{E9}".data(using: .isoLatin1)!)
+        try latin1.write(to: contextFile)
+        try cfg.writeCorrections("Darmock → Darmok")
+        let config = ConfigManager(loadContextFiles: false)
+        let original = config.dataDir
+        defer { config.dataDir = original }
+        config.dataDir = root.path
+        config.corrections = config.corrections  // a view echoing the loaded value back
+        config.corrections = "Darmock → Darmok\nTanagara → Tanagra"
+        try await Task.sleep(for: .milliseconds(450))
+        try expect(try Data(contentsOf: contextFile) == latin1, "Only the edited context file may be written")
+        try expect(cfg.readCorrections()?.contains("Tanagara → Tanagra") == true)
     }
 
     await testAsync("AppState startup: a slow initial library load cannot replace a newer list") {

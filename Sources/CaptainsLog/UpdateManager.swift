@@ -36,6 +36,9 @@ public final class UpdateManager {
     public private(set) var automaticUpdates: Bool
     private var lastCheck: Date?
     private var lastInstallAttempt: Date?
+    /// An update installed outside the app while work was running; blocking new
+    /// work then would refuse the recording or queue in progress.
+    private var restartPendingIdle = false
     public private(set) var automaticChecks: Bool
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     private let dependencies: Dependencies
@@ -130,6 +133,7 @@ public final class UpdateManager {
     /// One iteration of the real monitor, also exercised without wall-clock waits.
     func runScheduledUpdate(canInstall: () -> Bool) async {
         guard supported else { return }
+        if restartPendingIdle && lifecycle.isIdle { requireRestart() }
         if automaticChecks && UpdatePolicy.isDue(lastCheck, interval: 24 * 60 * 60, now: dependencies.now()) {
             await check()
         }
@@ -142,6 +146,12 @@ public final class UpdateManager {
             await install()
             if needsRestart { restart() }
         }
+    }
+
+    private func requireRestart() {
+        restartPendingIdle = false
+        needsRestart = true
+        message = "Update installed. Quit and reopen CaptainsLog."
     }
 
     public func check() async {
@@ -159,9 +169,16 @@ public final class UpdateManager {
             }
             availableVersion = status.updateAvailable ? status.availableVersion : nil
             let runningVersion = dependencies.appVersion
-            needsRestart = !status.updateAvailable && runningVersion != status.installedVersion
-            message = needsRestart ? "Update installed. Quit and reopen CaptainsLog."
-                : status.updateAvailable ? "Version \(status.availableVersion) is available."
+            if !status.updateAvailable && runningVersion != status.installedVersion {
+                if lifecycle.isIdle { requireRestart() } else {
+                    restartPendingIdle = true
+                    message = "Update installed. Restart CaptainsLog after the current work finishes."
+                }
+                return
+            }
+            restartPendingIdle = false
+            needsRestart = false
+            message = status.updateAvailable ? "Version \(status.availableVersion) is available."
                 : "CaptainsLog is up to date."
         } catch {
             availableVersion = nil

@@ -35,16 +35,24 @@ public enum Enrich {
         Logger.llm.info("Enriching...")
         let start = Date()
 
-        let yaml = try await LLM.generate(
-            container: container,
-            systemPrompt: renderedPrompt.systemPrompt,
-            userMessage: renderedPrompt.userMessage,
-            maxTokens: defaultMaxTokens,
-            temperature: defaultTemperature,
-            preventRepetition: true,
-            seed: seed,
-            diagnostic: diagnostic
-        )
+        // Unconstrained sampling can stop before the final schema key. Retry once
+        // instead of writing a log whose frontmatter silently lacks its summary.
+        var yaml = ""
+        for attempt in 0..<2 {
+            yaml = try await LLM.generate(
+                container: container,
+                systemPrompt: renderedPrompt.systemPrompt,
+                userMessage: renderedPrompt.userMessage,
+                maxTokens: defaultMaxTokens,
+                temperature: defaultTemperature,
+                preventRepetition: true,
+                seed: seed.map { $0 &+ UInt32(attempt) },
+                diagnostic: diagnostic
+            )
+            if hasSummary(yaml) { break }
+            Logger.llm.info("Enrichment output has no summary (attempt \(attempt + 1)).")
+            if attempt == 1 { throw EnrichError.missingSummary }
+        }
 
         let elapsed = Date().timeIntervalSince(start)
         Logger.llm.info("Enriched in \(String(format: "%.1f", elapsed))s")
@@ -131,6 +139,26 @@ public enum Enrich {
                 .joined(separator: "\n")
         }
         return prompt
+    }
+
+    public enum EnrichError: LocalizedError {
+        case missingSummary
+
+        public var errorDescription: String? {
+            "Enrichment returned metadata without a summary."
+        }
+    }
+
+    /// True when the mapping has a top-level `summary:` key with a value.
+    static func hasSummary(_ yaml: String) -> Bool {
+        let lines = yaml.components(separatedBy: .newlines)
+        guard let index = lines.firstIndex(where: { $0.hasPrefix("summary:") }) else { return false }
+        let inline = lines[index].dropFirst("summary:".count).trimmingCharacters(in: .whitespaces)
+        if !inline.isEmpty, ![">", "|", ">-", "|-"].contains(inline), inline != "\"\"" { return true }
+        // Block scalar: the value is on the following indented line.
+        return lines.dropFirst(index + 1).first.map {
+            $0.hasPrefix(" ") && !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        } ?? false
     }
 
     static func userMessage(logText: String) -> String {

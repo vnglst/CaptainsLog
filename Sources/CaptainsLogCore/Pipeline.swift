@@ -163,8 +163,6 @@ public enum Pipeline {
         try ensurePipelineDirectories(dataDirURL: dataDirURL)
 
         // Step 1: Record or copy audio
-        let stem = URL(fileURLWithPath: Recorder.defaultOutputPath()).deletingPathExtension().lastPathComponent
-        let audioDestURL = dataDirURL.appendingPathComponent(Directory.audio.path).appendingPathComponent("\(stem).m4a")
         let audioPath: String
 
         if let audioInput {
@@ -172,6 +170,10 @@ public enum Pipeline {
             audioPath = try copyAudioInput(audioInput, dataDirURL: dataDirURL)
         } else {
             print("[1/6] Recording...")
+            let stem = try reserveStem(
+                URL(fileURLWithPath: Recorder.defaultOutputPath()).deletingPathExtension().lastPathComponent,
+                dataDirURL: dataDirURL)
+            let audioDestURL = dataDirURL.appendingPathComponent(Directory.audio.path).appendingPathComponent("\(stem).m4a")
             try await Recorder.record(to: audioDestURL, duration: recordDuration)
             audioPath = audioDestURL.path
         }
@@ -260,21 +262,45 @@ public enum Pipeline {
 
     private static func copyAudioInput(_ audioInput: String, dataDirURL: URL) throws -> String {
         let inputURL = URL(fileURLWithPath: audioInput)
-        let destination = dataDirURL
-            .appendingPathComponent(Directory.audio.path)
-            .appendingPathComponent(inputURL.lastPathComponent)
-        if inputURL.standardizedFileURL == destination.standardizedFileURL {
-            return destination.path
+        let audioDirectory = dataDirURL.appendingPathComponent(Directory.audio.path)
+        let inPlace = audioDirectory.appendingPathComponent(inputURL.lastPathComponent)
+        if inputURL.standardizedFileURL == inPlace.standardizedFileURL {
+            return inPlace.path
         }
         guard FileManager.default.fileExists(atPath: inputURL.path) else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: inputURL.path])
         }
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
+        // Re-importing the same recording reuses it; a different file must not take
+        // over an existing recording's stem and logs.
+        if FileManager.default.contentsEqual(atPath: inputURL.path, andPath: inPlace.path) {
+            return inPlace.path
         }
+        let stem = try reserveStem(inputURL.deletingPathExtension().lastPathComponent, dataDirURL: dataDirURL)
+        let destination = audioDirectory.appendingPathComponent(stem).appendingPathExtension(inputURL.pathExtension)
         try FileManager.default.copyItem(at: inputURL, to: destination)
         print("Audio copied to \(destination.path)")
         return destination.path
+    }
+
+    /// Returns `base`, or `base-2`, `base-3`, … when any audio file already uses that
+    /// stem. Every audio extension shares one processing identity, so all are reserved.
+    public static func reserveStem(_ base: String, dataDirURL: URL) throws -> String {
+        let audioDirectory = dataDirURL.appendingPathComponent(Directory.audio.path)
+        try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+        let existing = Set(try FileManager.default.contentsOfDirectory(atPath: audioDirectory.path)
+            .map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent })
+        return firstFreeName(base, isTaken: existing.contains)
+    }
+
+    /// `base`, or the first of `base-2`, `base-3`, … that is not taken.
+    private static func firstFreeName(_ base: String, isTaken: (String) -> Bool) -> String {
+        var name = base
+        var suffix = 2
+        while isTaken(name) {
+            name = "\(base)-\(suffix)"
+            suffix += 1
+        }
+        return name
     }
 
     /// Resume processing for an existing stem in `dataDir`. If `fromStage` is nil,
@@ -627,6 +653,11 @@ public enum Pipeline {
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
         let dataDirURL = URL(fileURLWithPath: dataDir)
+        // Stages reuse an existing manifest, slug or log. When the caller forces an
+        // earlier stage than the files on disk, those outputs describe the old text.
+        if stageOrder(fromStage) < stageOrder(detectNextStage(stem: stem, dataDir: dataDir)) {
+            try removeDerivedArtifacts(stem: stem, from: fromStage, dataDirURL: dataDirURL)
+        }
         let categoryDiagnostics = DiagnosticLog(
             path: dataDirURL
                 .appendingPathComponent(Directory.category.path)
@@ -869,18 +900,38 @@ public enum Pipeline {
         print("[5/6] Generating filename...")
         let slug = try await operation(cleaned, date)
         try Task.checkCancellation()
-        guard isSafeSlug(slug) else {
+        let generated = URL(fileURLWithPath: slug).deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSafeSlug(slug), isSafeSlug(generated), !generated.hasPrefix(".") else {
             throw PipelineError.invalidSlug(value: slug)
         }
-        let slugStem = URL(fileURLWithPath: slug).deletingPathExtension().lastPathComponent
         try FileManager.default.createDirectory(
             at: dataDirURL.appendingPathComponent(Directory.rename.path),
             withIntermediateDirectories: true
         )
+        let slugStem = uniqueSlugStem(generated, ownedBy: readStoredSlug(markerPath: markerPath), dataDirURL: dataDirURL)
         try FileSystemGuard.writeText(slugStem, to: markerPath)
-        let renamedPath = dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent(slug).path
+        let renamedPath = dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(slugStem).md").path
         try FileSystemGuard.writeText(cleaned, to: renamedPath)
         return slugStem
+    }
+
+    /// Same-day memos can receive the same LLM name. Suffix the slug so each stem
+    /// keeps its own rename file and enriched log instead of sharing one.
+    private static func uniqueSlugStem(_ base: String, ownedBy owned: String?, dataDirURL: URL) -> String {
+        let fm = FileManager.default
+        let enrichedRoot = dataDirURL.appendingPathComponent(Directory.enriched.path)
+        let categoryFolders = ((try? fm.contentsOfDirectory(
+            at: enrichedRoot, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        func isTaken(_ candidate: String) -> Bool {
+            guard candidate != owned else { return false }
+            let file = "\(candidate).md"
+            return fm.fileExists(atPath: dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent(file).path)
+                || fm.fileExists(atPath: enrichedRoot.appendingPathComponent(file).path)
+                || categoryFolders.contains { fm.fileExists(atPath: $0.appendingPathComponent(file).path) }
+        }
+        return firstFreeName(base, isTaken: isTaken)
     }
 
     private static func runEnrich(
@@ -904,6 +955,30 @@ public enum Pipeline {
         let enriched = try await operation(cleaned, date, recordingTime, config)
         try Task.checkCancellation()
         try FileSystemGuard.writeText(enriched, to: enrichedPath)
+    }
+
+    /// Removes the category, name and enriched outputs that `stage` will regenerate.
+    private static func removeDerivedArtifacts(stem: String, from stage: Stage, dataDirURL: URL) throws {
+        let markerURL = canonicalMarkerURL(stem: stem, dataDirURL: dataDirURL)
+        let slug = readStoredSlug(markerPath: markerURL.path)
+        let manifest = try? Categorize.loadManifest(stem: stem, dataDirURL: dataDirURL)
+        var paths: [URL] = []
+        if let slug, let manifest {
+            paths.append(dataDirURL.appendingPathComponent(Directory.enriched.path)
+                .appendingPathComponent(manifest.category.folderName).appendingPathComponent("\(slug).md"))
+        }
+        if stageOrder(stage) <= stageOrder(.naming) {
+            paths.append(markerURL)
+            if let slug {
+                paths.append(dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(slug).md"))
+            }
+        }
+        if stageOrder(stage) <= stageOrder(.categorizing) {
+            paths.append(Categorize.manifestURL(stem: stem, dataDirURL: dataDirURL))
+        }
+        for url in paths where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 
     private static func stageOrder(_ s: Stage) -> Int {
@@ -972,9 +1047,7 @@ public enum Pipeline {
            let match = stem.firstMatch(of: datePattern) {
             return String(stem[match.range])
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: Date())
+        return DateStamp.string(format: "yyyy-MM-dd")
     }
 
     /// Reads the audio file's creation date for the canonical recording time.
@@ -983,9 +1056,7 @@ public enum Pipeline {
         let audioPath = sourceAudioPath(stem: stem, dataDirURL: dataDirURL)
         if let attrs = try? FileManager.default.attributesOfItem(atPath: audioPath),
            let creationDate = attrs[.creationDate] as? Date {
-            let f = DateFormatter()
-            f.dateFormat = "HH:mm"
-            return f.string(from: creationDate)
+            return DateStamp.string(creationDate, format: "HH:mm")
         }
         // Fallback: parse HHmm from stem (yyyy-MM-dd-HHmm)
         let parts = stem.split(separator: "-")

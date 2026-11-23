@@ -211,17 +211,8 @@ public final class RecordingState {
             .appendingPathComponent(Pipeline.Directory.audio.path)
 
         do {
-            try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
-            // Every audio extension shares the same processing stem. Reserve imported
-            // recordings too, so a new capture cannot reuse an existing log's identity.
-            let existingStems = Set(try FileManager.default.contentsOfDirectory(atPath: audioDirectory.path)
-                .map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent })
-            var stem = baseStem
-            var suffix = 2
-            while existingStems.contains(stem) {
-                stem = "\(baseStem)-\(suffix)"
-                suffix += 1
-            }
+            // Reserve imported recordings too, so a new capture cannot reuse an existing log's identity.
+            let stem = try Pipeline.reserveStem(baseStem, dataDirURL: URL(fileURLWithPath: dataDir))
             let audioURL = audioDirectory.appendingPathComponent("\(stem).m4a")
             activeStem = stem
             defer { activeStem = nil }

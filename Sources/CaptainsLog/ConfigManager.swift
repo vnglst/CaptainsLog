@@ -30,9 +30,14 @@ public final class ConfigManager {
             catch { logWarning("Failed to save categories: \(error.localizedDescription)") }
         }
     }
-    // Only user edits are saved: a reload that failed to read a file must not overwrite it.
-    public var personalContext: String { didSet { if !isReloadingContext { scheduleContextSave() } } }
-    public var corrections: String { didSet { if !isReloadingContext { scheduleContextSave() } } }
+    // Only changed fields are saved: views echo reloaded values back, and a reload
+    // that failed to read one file must not overwrite it when the other is edited.
+    public var personalContext: String {
+        didSet { if !isReloadingContext, personalContext != oldValue { scheduleContextSave() } }
+    }
+    public var corrections: String {
+        didSet { if !isReloadingContext, corrections != oldValue { scheduleContextSave() } }
+    }
     public var qwenModelId: String { didSet { scheduleConfigSave() } }
     public var qwenModelFolder: String { didSet { scheduleConfigSave() } }
 
@@ -47,6 +52,9 @@ public final class ConfigManager {
     private var contextSaveTask: Task<Void, Never>?
     private var contextFilesLoaded: Bool
     private var isReloadingContext = false
+    /// The text last read from or written to each file; only differing fields are saved.
+    private var savedPersonalContext = ""
+    private var savedCorrections = ""
     private let dataDirectoryPicker: (URL?) -> URL?
 
     public convenience init(loadContextFiles: Bool = true) {
@@ -69,8 +77,12 @@ public final class ConfigManager {
             dataDir = "\(home)/Documents/CaptainsLog"
         }
         categories = cfg.configuredCategories.map(\.rawValue)
-        personalContext = loadContextFiles ? (cfg.readPersonalInfo() ?? "") : ""
-        corrections = loadContextFiles ? Self.loadSpellingPairs(cfg) : ""
+        let personal = loadContextFiles ? (cfg.readPersonalInfo() ?? "") : ""
+        let pairs = loadContextFiles ? Self.loadSpellingPairs(cfg) : ""
+        personalContext = personal
+        corrections = pairs
+        savedPersonalContext = personal
+        savedCorrections = pairs
         contextFilesLoaded = loadContextFiles
         qwenModelId = cfg.qwenModelId ?? ""
         qwenModelFolder = cfg.qwenModelFolder ?? ""
@@ -132,8 +144,14 @@ public final class ConfigManager {
         contextSaveTask = nil
         let cfg = CaptainsLogConfig().withDataDir(dataDir)
         do {
-            try cfg.writePersonalInfo(personalContext)
-            try cfg.writeCorrections(corrections)
+            if personalContext != savedPersonalContext {
+                try cfg.writePersonalInfo(personalContext)
+                savedPersonalContext = personalContext
+            }
+            if corrections != savedCorrections {
+                try cfg.writeCorrections(corrections)
+                savedCorrections = corrections
+            }
         } catch {
             logWarning("Failed to save context files in \(cfg.contextDir().path): \(error.localizedDescription)")
         }
@@ -147,6 +165,8 @@ public final class ConfigManager {
         defer { isReloadingContext = false }
         personalContext = cfg.readPersonalInfo() ?? ""
         corrections = Self.loadSpellingPairs(cfg)
+        savedPersonalContext = personalContext
+        savedCorrections = corrections
         contextFilesLoaded = true
     }
 

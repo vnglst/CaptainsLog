@@ -157,14 +157,19 @@ public enum Recorder {
                 mElement: kAudioObjectPropertyElementMain
             )
             var bufSize: UInt32 = 0
-            AudioObjectGetPropertyDataSize(deviceID, &inputAddress, 0, nil, &bufSize)
-            let bufferList = UnsafeMutablePointer<AudioBufferList>.allocate(capacity: 1)
-            defer { bufferList.deallocate() }
-            AudioObjectGetPropertyData(deviceID, &inputAddress, 0, nil, &bufSize, bufferList)
-            let channelCount = (0..<Int(bufferList.pointee.mNumberBuffers)).reduce(0) { total, i in
-                total + Int(
-                    UnsafeMutableAudioBufferListPointer(bufferList)[i].mNumberChannels)
-            }
+            guard AudioObjectGetPropertyDataSize(deviceID, &inputAddress, 0, nil, &bufSize) == noErr,
+                  Int(bufSize) >= MemoryLayout<AudioBufferList>.size
+            else { continue }
+            // Multi-stream devices need more than one AudioBuffer, so size the
+            // allocation from the HAL rather than from AudioBufferList.
+            let raw = UnsafeMutableRawPointer.allocate(
+                byteCount: Int(bufSize), alignment: MemoryLayout<AudioBufferList>.alignment)
+            defer { raw.deallocate() }
+            let bufferList = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+            guard AudioObjectGetPropertyData(deviceID, &inputAddress, 0, nil, &bufSize, bufferList) == noErr
+            else { continue }
+            let channelCount = UnsafeMutableAudioBufferListPointer(bufferList)
+                .reduce(0) { $0 + Int($1.mNumberChannels) }
             guard channelCount > 0 else { continue }
 
             let name = getDeviceString(deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
@@ -225,9 +230,7 @@ public enum Recorder {
     }
 
     public static func defaultOutputPath() -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-HHmm"
-        return "\(formatter.string(from: Date())).m4a"
+        "\(DateStamp.string(format: "yyyy-MM-dd-HHmm")).m4a"
     }
 
     public enum RecorderError: LocalizedError {

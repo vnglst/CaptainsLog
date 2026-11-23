@@ -1,6 +1,23 @@
 import Foundation
 import Synchronization
 
+/// Formats dates written into stems, filenames and frontmatter. These values are
+/// machine-readable, so they always use Gregorian years and ASCII digits rather
+/// than the user's calendar and numbering system.
+public enum DateStamp {
+    public static func string(_ date: Date = Date(), format: String) -> String {
+        formatter(format).string(from: date)
+    }
+
+    static func formatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = format
+        return formatter
+    }
+}
+
 /// The shared chronological ordering used by the CLI and Logs view.
 enum EntryDate {
     static func resolve(stem: String, latestPath: String, audioPath: String) -> Date? {
@@ -28,10 +45,7 @@ enum EntryDate {
     // Serialize access and refresh the zone so system time-zone changes retain the
     // same semantics as constructing a formatter for each entry.
     private static let formatter = Mutex<DateFormatter>({
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let formatter = DateStamp.formatter("yyyy-MM-dd HH:mm")
         formatter.isLenient = false
         return formatter
     }())
