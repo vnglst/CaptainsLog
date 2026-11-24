@@ -1328,7 +1328,7 @@ func runAppWorkflowCoverageTests() async {
         try expect(completed.path == completedURL.path, "Completed note should point at the enriched Markdown")
         try expect(completed.summary?.contains("Darmok encounter") == true, "Completed note summary should load")
         try expect(completed.tags.contains("reflection"), "Completed note tags should load")
-        try expect(completed.projects.isEmpty, "Completed note without projects should show none")
+        try expect(completed.metadata.list("projects").isEmpty, "Completed note without projects should show none")
         try expect(completed.recordingTime == "12:00", "Frontmatter recording time should be shown")
         try expect(try completed.readableBody().isEmpty, "Entry without a body should present its empty-content state")
 
@@ -1950,7 +1950,7 @@ func runCoreCoverageTests() {
 
         try expect(entry.summary == "Reviewed the Darmok encounter")
         try expect(entry.tags == ["language", "reflection", "communication"])
-        try expect(entry.projects == ["Metaphor Notebook", "Transporter Review"])
+        try expect(entry.metadata.list("projects") == ["Metaphor Notebook", "Transporter Review"])
         try expect(entry.recordingTime == "08:30")
         try expect(entry.readableBody() == "The Enterprise transporter records preserve the failed rescue attempts at El-Adrel.")
         guard let recordingDate = entry.recordingDate else {
@@ -2029,7 +2029,7 @@ func runCoreCoverageTests() {
             latestPath: entryURL.path
         ))
 
-        try expect(entry.summary == nil && entry.tags.isEmpty && entry.projects.isEmpty)
+        try expect(entry.summary == nil && entry.tags.isEmpty && entry.metadata.list("projects").isEmpty)
         try expect(entry.recordingTime == "12:00", "Timestamp fallback should remain available when frontmatter is incomplete")
         try expect(entry.readableBody() == content, "Malformed frontmatter should not make the note unreadable")
     }
@@ -4485,6 +4485,11 @@ func runTests() async {
         try expect(Cleanup.nameCorrectionsSection(config.readCorrections()).contains("Whisper kit → WhisperKit"))
     }
 
+    test("Categories: folder names use the same titles as Settings") {
+        try expect(CategoryFilter.title(for: "side-project") == "Side Project")
+        try expect(CategoryFilter.title(for: "professional") == "Professional")
+    }
+
     test("Categories: multi-selection filters current and retained folders, with all selected by default") {
         var filter = CategoryFilter()
         try expect(filter.includesAll)
@@ -4503,6 +4508,62 @@ func runTests() async {
         filter.selectAll()
         try expect(filter.includesAll)
         try expect(filter.includes(path: "/isolated/logs/professional/fixture.md"))
+    }
+
+    test("Frontmatter: block, wrapped and escaped summaries survive for the list and detail view") {
+        let folded = Frontmatter.parse(document: """
+        ---
+        date: "2025-01-15"
+        summary: >
+          An Enterprise engineer reviews the transporter logs
+          after the Darmok encounter.
+        persons:
+          - "Geordi La Forge"
+          - Dathon
+        ---
+
+        Body
+        """)
+        try expect(folded.text("summary") == "An Enterprise engineer reviews the transporter logs after the Darmok encounter.",
+                   "A folded summary must not be dropped: \(String(describing: folded.text("summary")))")
+        try expect(folded.list("persons") == ["Geordi La Forge", "Dathon"])
+
+        let wrapped = Frontmatter.parse(yaml: """
+        summary: "Picard said \\"Darmok and Jalad at Tanagra\\" on El-Adrel,
+          and Dathon understood."
+        tags: [language, "tamarian"]
+        stardate: 45047.2
+        """)
+        try expect(wrapped.text("summary") == "Picard said \"Darmok and Jalad at Tanagra\" on El-Adrel, and Dathon understood.",
+                   "Wrapped quoted summary: \(String(describing: wrapped.text("summary")))")
+        try expect(wrapped.list("tags") == ["language", "tamarian"])
+        try expect(wrapped.fields.map(\.key) == ["summary", "tags", "stardate"], "Unknown keys stay visible")
+
+        let literal = Frontmatter.parse(yaml: "summary: |\n  First line.\n  Second line.\nlanguage: English")
+        try expect(literal.text("summary") == "First line.\nSecond line." && literal.text("language") == "English")
+        try expect(Frontmatter.parse(document: "No frontmatter").fields.isEmpty)
+    }
+
+    test("Transcription progress: chunk fractions reach the status line and reset on the next stage") {
+        try expect(VoxtralTranscriber.transcribedFraction(through: 0..<40, totalSamples: 100) == 0.4)
+        try expect(VoxtralTranscriber.transcribedFraction(through: 0..<0, totalSamples: 0) == 1)
+        let stem = "2025-01-15-0730"
+        let lifecycle = AppLifecycle()
+        lifecycle.send(.workerStarted)
+        lifecycle.send(.processingStarted(stem))
+        lifecycle.send(.processingProgress(stem, .transcribing, 0.416))
+        try expect(lifecycle.statusMessage.contains("Transcribing 41%: \(stem)"), lifecycle.statusMessage)
+        lifecycle.send(.processingProgress(stem, .cleaning))
+        try expect(lifecycle.processingFraction == nil && lifecycle.statusMessage.contains("Cleaning Up: \(stem)"),
+                   lifecycle.statusMessage)
+        lifecycle.send(.processingProgress(stem, .transcribing, 0.5))
+        lifecycle.send(.processingCompleted(stem))
+        try expect(lifecycle.processingFraction == nil, "A finished entry must not leave a stale percentage")
+        var entry = LogEntry(stem: stem, slug: nil, displayName: stem, path: "", summary: nil,
+                             tags: [], projects: [], frontmatterTime: nil, stage: .transcribing)
+        entry.isActive = true
+        entry.stageFraction = 0.25
+        try expect(EntryRowBehavior(entry: entry).status == .active("Transcribing 25%"))
     }
 
     test("ConfigManager: categories persist immediately without removing existing folders") {

@@ -50,6 +50,7 @@ public final class AppState {
             copy.isQueued = processing.isQueued(stem: entry.stem)
             if entry.stem == processing.processingStem {
                 copy.stage = processing.processingStage
+                copy.stageFraction = lifecycle.processingFraction
                 copy.isActive = true
             } else if entry.stem == recording.activeStem {
                 copy.stage = .recording
@@ -469,11 +470,14 @@ struct LogEntry: Identifiable, Sendable {
     let slug: String?
     let displayName: String
     let path: String
-    let summary: String?
-    let tags: [String]
-    let projects: [String]
+    /// Every frontmatter field, in file order, for the detail view.
+    var metadata = Frontmatter()
+    var summary: String? { metadata.text("summary") }
+    var tags: [String] { metadata.list("tags") }
+    /// Category folder the entry lives in (`uncategorized` outside one), resolved once.
+    var category: String
     /// Recording time from frontmatter, if present. Canonical over stem-based parsing.
-    let frontmatterTime: String?
+    var frontmatterTime: String? { metadata.text("recording_time") }
     /// Resolved date shared with CLI ordering and calendar grouping.
     var sortDate: Date? = nil
     /// Next stage to run. `.done` means fully processed.
@@ -481,6 +485,8 @@ struct LogEntry: Identifiable, Sendable {
     /// True when this entry is the one actively being processed (not paused).
     var isActive: Bool = false
     var isQueued: Bool = false
+    /// Measured share of the active stage, when available.
+    var stageFraction: Double?
     /// A recoverable processing error for this entry. Cleared when it is retried.
     var processingError: String?
 
@@ -515,18 +521,16 @@ struct LogEntry: Identifiable, Sendable {
     }()
 
     static func from(_ listing: Pipeline.EntryListing) -> LogEntry {
-        let (summary, tags, projects, frontmatterTime) = listing.nextStage == .done
-            ? Self.parseFrontmatter(from: listing.latestPath)
-            : (nil, [], [], nil)
+        let metadata = listing.nextStage == .done
+            ? Frontmatter.parse(document: (try? String(contentsOfFile: listing.latestPath, encoding: .utf8)) ?? "")
+            : Frontmatter()
         return LogEntry(
             stem: listing.stem,
             slug: listing.slug,
             displayName: listing.displayName,
             path: listing.latestPath,
-            summary: summary,
-            tags: tags,
-            projects: projects,
-            frontmatterTime: frontmatterTime,
+            metadata: metadata,
+            category: CategoryFilter.key(for: listing.latestPath),
             sortDate: listing.sortDate,
             stage: listing.nextStage
         )
@@ -548,57 +552,22 @@ struct LogEntry: Identifiable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Parses `summary:`, `tags:`, `projects:`, and `recording_time:` from YAML frontmatter.
-    /// Handles both inline (`summary: "text"`) and multiline list (`tags:\n  - item`) forms.
-    private static func parseFrontmatter(from path: String) -> (summary: String?, tags: [String], projects: [String], recordingTime: String?) {
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8),
-              content.hasPrefix("---") else { return (nil, [], [], nil) }
-        let afterFirst = content.dropFirst(3)
-        guard let endRange = afterFirst.range(of: "\n---") else { return (nil, [], [], nil) }
-        let yaml = String(afterFirst[..<endRange.lowerBound])
+}
 
-        var summary: String? = nil
-        var tags: [String] = []
-        var projects: [String] = []
-        var recordingTime: String? = nil
-        var collectingKey: String? = nil
-
-        for line in yaml.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // List item under current collecting key
-            if trimmed.hasPrefix("- "), let key = collectingKey {
-                var value = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if value.count >= 2,
-                   (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
-                   (value.hasPrefix("'") && value.hasSuffix("'")) {
-                    value = String(value.dropFirst().dropLast())
-                }
-                if key == "tags" { tags.append(value) }
-                if key == "projects" { projects.append(value) }
-                continue
-            }
-            // New key: stop collecting
-            collectingKey = nil
-            if trimmed.hasPrefix("summary:") {
-                var value = trimmed.dropFirst(8).trimmingCharacters(in: .whitespaces)
-                if value.hasPrefix("\"") && value.hasSuffix("\"") {
-                    value = String(value.dropFirst().dropLast())
-                }
-                summary = value.isEmpty ? nil : value
-            } else if trimmed.hasPrefix("tags:") {
-                let inline = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if inline.isEmpty { collectingKey = "tags" }
-            } else if trimmed.hasPrefix("projects:") {
-                let inline = trimmed.dropFirst(9).trimmingCharacters(in: .whitespaces)
-                if inline.isEmpty { collectingKey = "projects" }
-            } else if trimmed.hasPrefix("recording_time:") {
-                var value = trimmed.dropFirst(15).trimmingCharacters(in: .whitespaces)
-                if value.hasPrefix("\"") && value.hasSuffix("\"") {
-                    value = String(value.dropFirst().dropLast())
-                }
-                recordingTime = value.isEmpty ? nil : value
-            }
-        }
-        return (summary, tags, projects, recordingTime)
+extension LogEntry {
+    /// Builds an entry from the commonly shown fields (previews and tests).
+    init(stem: String, slug: String?, displayName: String, path: String, summary: String?,
+         tags: [String], projects: [String], frontmatterTime: String?, sortDate: Date? = nil,
+         stage: Pipeline.Stage, isActive: Bool = false, isQueued: Bool = false,
+         processingError: String? = nil) {
+        var fields: [Frontmatter.Field] = []
+        if let frontmatterTime { fields.append(.init(key: "recording_time", value: .text(frontmatterTime))) }
+        if !tags.isEmpty { fields.append(.init(key: "tags", value: .list(tags))) }
+        if !projects.isEmpty { fields.append(.init(key: "projects", value: .list(projects))) }
+        if let summary { fields.append(.init(key: "summary", value: .text(summary))) }
+        self.init(stem: stem, slug: slug, displayName: displayName, path: path,
+                  metadata: Frontmatter(fields: fields), category: CategoryFilter.key(for: path),
+                  sortDate: sortDate, stage: stage,
+                  isActive: isActive, isQueued: isQueued, processingError: processingError)
     }
 }

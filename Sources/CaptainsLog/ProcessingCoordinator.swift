@@ -259,7 +259,7 @@ public final class ProcessingCoordinator {
         return try await withTaskCancellationHandler {
             for await progress in updates {
                 guard !Task.isCancelled, processingStem == progress.stem else { continue }
-                lifecycle.send(.processingProgress(progress.stem, progress.stage))
+                lifecycle.send(.processingProgress(progress.stem, progress.stage, progress.fraction))
             }
             let result = try await task.value
             try Task.checkCancellation()

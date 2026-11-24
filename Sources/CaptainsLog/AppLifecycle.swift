@@ -27,7 +27,7 @@ public final class AppLifecycle {
         case processingStage(AppStage), processingMessage(String), processingError(String?)
         case processingStem(String?)
         case workerStarted, processingStarted(String), processingCompleted(String)
-        case processingProgress(String, Pipeline.Stage)
+        case processingProgress(String, Pipeline.Stage, Double? = nil)
         case processingFailed(String, String), processingInterrupted, processingPaused, workerDrained, queueCompleted
         case outputsDeleted, deletionFailed(String?)
         case updateChecking(Bool), updateInstalling(Bool), updateRestarting(Bool), updateNeedsRestart(Bool)
@@ -42,7 +42,11 @@ public final class AppLifecycle {
     private(set) var processingStage: AppStage = .idle
     private(set) var processingMessage = "Ready to record"
     private(set) var processingError: String?
-    private(set) var processingStem: String?
+    private(set) var processingStem: String? {
+        didSet { if oldValue != processingStem { processingFraction = nil } }
+    }
+    /// Measured share of the active stage, when the stage reports one (transcription).
+    private(set) var processingFraction: Double?
     /// The last Trash action's failure; new work clears it.
     private(set) var deletionError: String?
     private(set) var ownedStem: String?
@@ -103,7 +107,7 @@ public final class AppLifecycle {
             parts.append(queue.isEmpty ? "Pausing processing…" : "Waiting for previous processing to stop…")
         }
         else if let stem = processingStem {
-            parts.append("\(processingStage.rawValue.capitalized): \(stem)")
+            parts.append("\(processingStage.rawValue.capitalized)\(stageProgressSuffix(processingFraction)): \(stem)")
         } else if !queue.isEmpty && !modelsReady { parts.append("Waiting for local models") }
         if !queue.isEmpty { parts.append("\(queue.count) queued") }
         if parts.isEmpty { return processingMessage }
@@ -185,9 +189,10 @@ public final class AppLifecycle {
             queue.removeAll { $0.stem == stem }
             ownedStem = stem
             processingStem = stem
-        case .processingProgress(let stem, let stage):
+        case .processingProgress(let stem, let stage, let fraction):
             guard worker == .running, processingStem == stem else { return }
             processingStage = Self.appStage(for: stage)
+            processingFraction = fraction
             processingMessage = "\(stage.rawValue.capitalized)..."
         case .processingCompleted(let stem):
             failedEntries.removeValue(forKey: stem)

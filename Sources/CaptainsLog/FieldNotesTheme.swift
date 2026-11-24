@@ -17,6 +17,24 @@ enum FieldNotes {
         static let mutedAmber = Color(hex: "#B88937")
         static let success = Color(hex: "#8FBD78")
         static let danger = Color(hex: "#D96859")
+
+        private static let categoryPalette = [
+            Color(hex: "#F5B544"), Color(hex: "#8FBD78"), Color(hex: "#7FA7D1"),
+            Color(hex: "#C79BD8"), Color(hex: "#D9906B"), Color(hex: "#6FBFB2"),
+        ]
+
+        /// A stable colour per category folder, so the list and filter agree.
+        static func category(_ name: String) -> Color {
+            switch name {
+            case "professional": return categoryPalette[2]
+            case "personal": return categoryPalette[1]
+            case "side-project": return categoryPalette[3]
+            case "uncategorized": return tertiaryText
+            default:
+                let hash = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+                return categoryPalette[hash % categoryPalette.count]
+            }
+        }
     }
 
     enum Spacing {
@@ -47,6 +65,10 @@ enum FieldNotes {
         static func metadata(_ size: CGFloat = 11, weight: Font.Weight = .regular) -> Font {
             .system(size: size, weight: weight, design: .monospaced)
         }
+
+        /// Reading sizes for an opened log, shared by every view that shows its text.
+        static let logContent = body(17)
+        static let logSummary = body(16)
     }
 }
 

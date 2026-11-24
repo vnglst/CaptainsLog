@@ -87,6 +87,14 @@ public enum Pipeline {
     public struct Progress: Sendable {
         public let stem: String
         public let stage: Stage
+        /// Completed share of the current stage (0...1), when the stage can measure it.
+        public let fraction: Double?
+
+        public init(stem: String, stage: Stage, fraction: Double? = nil) {
+            self.stem = stem
+            self.stage = stage
+            self.fraction = fraction
+        }
     }
 
     public struct Result: Sendable {
@@ -678,7 +686,9 @@ public enum Pipeline {
             transcribeOperation = operations.transcribe
         } else {
             transcribeOperation = { audioPath, language in
-                try await Transcriber.transcribe(audioPath: audioPath, language: language)
+                try await Transcriber.transcribe(audioPath: audioPath, language: language) { fraction in
+                    progress?(Progress(stem: stem, stage: .transcribing, fraction: fraction))
+                }
             }
         }
 

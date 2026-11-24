@@ -1,6 +1,12 @@
 import Foundation
 import CaptainsLogCore
 
+/// " 40%" after a stage name when the stage measures its progress, empty otherwise.
+func stageProgressSuffix(_ fraction: Double?) -> String {
+    guard let fraction else { return "" }
+    return " \(Int((fraction * 100).rounded(.down)))%"
+}
+
 enum EntryRowStatus: Equatable {
     case processed
     case failed
@@ -40,9 +46,15 @@ struct EntryRowBehavior: Equatable {
         } else if paused {
             status = .paused
         } else {
-            status = .active(entry.stage.rawValue.capitalized)
+            status = .active(entry.stage.rawValue.capitalized + stageProgressSuffix(entry.stageFraction))
         }
     }
+}
+
+/// Where the Logs list was scrolled. A plain reference, so saving the offset on every
+/// scroll frame does not invalidate any view.
+final class ListScrollMemory {
+    var offset: CGFloat = 0
 }
 
 struct EntryNavigationState {

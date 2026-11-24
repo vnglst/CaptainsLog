@@ -141,7 +141,8 @@ public enum VoxtralTranscriber {
     // MARK: Transcription
 
     public static func transcribe(audioPath: String, language: String? = nil, spec: ModelSpec,
-                                  config: CaptainsLogConfig = CaptainsLogConfig.load()) async throws -> String {
+                                  config: CaptainsLogConfig = CaptainsLogConfig.load(),
+                                  onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> String {
         if !isDownloaded(spec, config: config) { try await download(spec, config: config) }
         let samples = try VoxtralAudio.loadSamples(url: URL(fileURLWithPath: audioPath))
         guard !samples.isEmpty else { return "" }
@@ -168,16 +169,25 @@ public enum VoxtralTranscriber {
             Logger.transcriber.info("Voxtral transcribing in \(languageName ?? "the spoken language") with \(names.count) names")
             let instruction = instruction(language: languageName, names: names)
             var parts: [String] = []
-            for range in chunkRanges(samples, chunkSeconds: spec.chunkSeconds) {
+            let ranges = chunkRanges(samples, chunkSeconds: spec.chunkSeconds)
+            onProgress?(0)
+            for range in ranges {
                 try lifecycle.checkCancellation()
                 let text = engine.run(samples: Array(samples[range]), prompt: { engine.chatPromptIDs(audioWindows: $0, instruction: instruction) },
                                       maxNewTokens: maxTokensPerChunk, shouldStop: shouldStop)
                 try lifecycle.checkCancellation()
                 if !text.isEmpty { parts.append(text) }
+                onProgress?(transcribedFraction(through: range, totalSamples: samples.count))
             }
             return parts.joined(separator: "\n\n")
         }
         return try run()
+    }
+
+    /// Share of the recording covered once the chunk ending at `range` is transcribed.
+    static func transcribedFraction(through range: Range<Int>, totalSamples: Int) -> Double {
+        guard totalSamples > 0 else { return 1 }
+        return min(1, max(0, Double(range.upperBound) / Double(totalSamples)))
     }
 
     /// False once Quit or Pause cancels native work; checked after every generated token.

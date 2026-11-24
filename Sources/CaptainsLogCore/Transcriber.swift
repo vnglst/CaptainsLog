@@ -9,14 +9,20 @@ public enum Transcriber {
         _ language: String?
     ) async throws -> String
 
-    public static func transcribe(audioPath: String, language: String? = nil) async throws -> String {
+    /// `onProgress` receives the share of audio transcribed so far, after each chunk.
+    public static func transcribe(
+        audioPath: String,
+        language: String? = nil,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> String {
         try Task.checkCancellation()
         AppPerformanceTrace.mark("transcription-input-ready")
         let inputURL = URL(fileURLWithPath: audioPath)
         let readableURL = try await prepareAudio(inputURL)
         defer { if readableURL != inputURL { try? FileManager.default.removeItem(at: readableURL) } }
         let text = try await VoxtralTranscriber.transcribe(audioPath: readableURL.path, language: language,
-                                                           spec: TranscriptionEngine.current().spec)
+                                                           spec: TranscriptionEngine.current().spec,
+                                                           onProgress: onProgress)
         guard !text.isEmpty else { throw TranscriberError.noOutput }
         return text
     }

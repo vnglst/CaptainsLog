@@ -34,13 +34,17 @@ extension AppState {
             entries = Pipeline.listEntries(dataDir: dataDir).map(LogEntry.from)
         case "eval-empty":
             entries = []
-        case "eval-processing":
+        case "eval-processing", "eval-transcribing":
             entries = Pipeline.listEntries(dataDir: dataDir).map(LogEntry.from)
             let pending = entries.filter { $0.stage != .done }
             if let active = pending.first {
                 lifecycle.send(.workerStarted)
                 lifecycle.send(.processingStarted(active.stem))
-                lifecycle.send(.processingProgress(active.stem, .cleaning))
+                if fixtureName == "eval-transcribing" {
+                    lifecycle.send(.processingProgress(active.stem, .transcribing, 0.4))
+                } else {
+                    lifecycle.send(.processingProgress(active.stem, .cleaning))
+                }
                 for entry in pending.dropFirst() { processing.queueProcessing(stem: entry.stem) }
             }
         case "eval-paused", "eval-failed":

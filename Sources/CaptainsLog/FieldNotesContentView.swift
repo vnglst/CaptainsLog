@@ -10,6 +10,7 @@ public struct FieldNotesContentView: View {
     @CLState private var section: Section = .entries
     @CLState private var deleteTarget: LogEntry?
     @CLState private var navigation = EntryNavigationState()
+    @CLState private var listScroll = ListScrollMemory()
     private let bootstrap: Bool
 
     private var selectedEntry: LogEntry? { navigation.selectedEntry }
@@ -43,7 +44,8 @@ public struct FieldNotesContentView: View {
                                 }
                                 .transition(detailTransition)
                             } else {
-                                FieldNotesEntriesView(deleteTarget: $deleteTarget, categoryFilter: $navigation.categoryFilter) { entry in
+                                FieldNotesEntriesView(deleteTarget: $deleteTarget, categoryFilter: $navigation.categoryFilter,
+                                                      scrollMemory: listScroll) { entry in
                                     show(entry)
                                 }
                                 .transition(listTransition)
@@ -224,14 +226,26 @@ private struct FieldNotesEntriesView: View {
     @Environment(AppState.self) private var appState
     @Binding var deleteTarget: LogEntry?
     @Binding var categoryFilter: CategoryFilter
+    let scrollMemory: ListScrollMemory
     let onSelect: (LogEntry) -> Void
+    @CLState private var scrollPosition: ScrollPosition
+
+    init(deleteTarget: Binding<LogEntry?>, categoryFilter: Binding<CategoryFilter>,
+         scrollMemory: ListScrollMemory, onSelect: @escaping (LogEntry) -> Void) {
+        _deleteTarget = deleteTarget
+        _categoryFilter = categoryFilter
+        self.scrollMemory = scrollMemory
+        self.onSelect = onSelect
+        // The list is rebuilt after an entry closes; start where the reader left it.
+        _scrollPosition = CLState(initialValue: ScrollPosition(y: scrollMemory.offset))
+    }
 
     private var availableCategories: [String] {
         Set(appState.config.categories.compactMap { Categorize.Category(rawValue: $0)?.folderName }
             + appState.allEntries.map { CategoryFilter.key(for: $0.path) }).sorted()
     }
     private var visibleEntries: [LogEntry] {
-        appState.allEntries.filter { categoryFilter.includes(path: $0.path) }
+        appState.allEntries.filter { categoryFilter.includes($0.category) }
     }
     private var visibleSearchResults: [SearchResult] {
         appState.search.results.filter { categoryFilter.includes(path: $0.path) }
@@ -273,6 +287,10 @@ private struct FieldNotesEntriesView: View {
                     .padding(.horizontal, FieldNotes.Spacing.xl)
                     .padding(.bottom, 120)
                 }
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+                    scrollMemory.offset = offset
+                }
             }
         }
         .frame(maxWidth: 1040)
@@ -306,24 +324,7 @@ private struct FieldNotesEntriesView: View {
                     ),
                     isWorking: searchIsWorking
                 )
-                Menu {
-                    Button("All categories") { categoryFilter.selectAll() }
-                    Divider()
-                    ForEach(availableCategories, id: \.self) { category in
-                        Toggle(category.replacingOccurrences(of: "-", with: " ").capitalized,
-                               isOn: Binding(
-                                get: { categoryFilter.includes(category) },
-                                set: { selected in
-                                    categoryFilter.select(category, selected: selected)
-                                }))
-                    }
-                } label: {
-                    Label(categoryFilter.includesAll ? "All categories" : "Categories", systemImage: "line.3.horizontal.decrease.circle")
-                        .font(FieldNotes.Typography.body(13))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel("Filter logs by category")
+                FieldNotesCategoryFilterButton(categories: availableCategories, filter: $categoryFilter)
             }
         }
         .padding(.horizontal, FieldNotes.Spacing.xl)
@@ -707,6 +708,9 @@ private struct FieldNotesEntryRow: View {
                 .frame(height: 34, alignment: .topLeading)
 
                 HStack(spacing: FieldNotes.Spacing.s) {
+                    if behavior.canOpen {
+                        FieldNotesCategoryMarker(category: entry.category)
+                    }
                     if !entry.tags.isEmpty {
                         Text(entry.tags.prefix(3).map { "#\($0)" }.joined(separator: "   "))
                             .font(FieldNotes.Typography.metadata(10))
@@ -795,9 +799,10 @@ private struct FieldNotesEntryDetailView: View {
                 VStack(alignment: .leading, spacing: FieldNotes.Spacing.l) {
                     if let summary = entry.summary, !summary.isEmpty {
                         Text(summary)
-                            .font(FieldNotes.Typography.body(15))
+                            .font(FieldNotes.Typography.logSummary)
                             .foregroundStyle(FieldNotes.ColorToken.secondaryText)
-                            .lineSpacing(4)
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
                             .padding(FieldNotes.Spacing.m)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fieldNotesSurface(.flat)
@@ -813,8 +818,9 @@ private struct FieldNotesEntryDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 280)
                     } else {
                         Text(markdown)
+                            .font(FieldNotes.Typography.logContent)
                             .foregroundStyle(FieldNotes.ColorToken.primaryText)
-                            .lineSpacing(5)
+                            .lineSpacing(6)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -895,16 +901,25 @@ private struct FieldNotesEntryDetailView: View {
                 if let time = entry.recordingTime {
                     FieldNotesMetadataPill(title: time, icon: "clock", kind: .temporal)
                 }
-                ForEach(Array(entry.projects.enumerated()), id: \.offset) { _, project in
-                    FieldNotesMetadataPill(title: project, icon: "folder", kind: .project)
+                if let language = entry.metadata.text("language") {
+                    FieldNotesMetadataPill(title: language, icon: "globe", kind: .temporal)
                 }
-                ForEach(Array(entry.tags.enumerated()), id: \.offset) { _, tag in
-                    FieldNotesMetadataPill(title: "#\(tag)", icon: nil, kind: .tag)
+                ForEach(entryCategories, id: \.self) { category in
+                    FieldNotesMetadataPill(title: CategoryFilter.title(for: category), icon: "circle.fill",
+                                           kind: .category(FieldNotes.ColorToken.category(category)))
                 }
             }
+
+            FieldNotesMetadataSection(metadata: entry.metadata)
         }
         .padding(.horizontal, FieldNotes.Spacing.xl)
         .padding(.vertical, FieldNotes.Spacing.l)
+    }
+
+    /// Categories the model assigned, falling back to the folder the log is filed in.
+    private var entryCategories: [String] {
+        let assigned = entry.metadata.list("categories")
+        return assigned.isEmpty ? [entry.category] : assigned
     }
 
     private func loadEntry() {
@@ -936,8 +951,70 @@ private struct FieldNotesEntryDetailView: View {
     }
 }
 
+/// Every frontmatter list or value not already shown in the header, with a label per field.
+private struct FieldNotesMetadataSection: View {
+    let metadata: Frontmatter
+
+    private struct Row: Identifiable {
+        let key: String
+        let label: String
+        let icon: String?
+        let kind: FieldNotesMetadataPill.Kind
+        let values: [String]
+        var id: String { key }
+    }
+
+    /// Shown in the header pills or the summary block.
+    private static let shownElsewhere: Set<String> = ["summary", "date", "recording_time", "language", "categories"]
+    private static let known: [(key: String, label: String, icon: String?, kind: FieldNotesMetadataPill.Kind)] = [
+        ("persons", "People", "person", .project),
+        ("projects", "Projects", "folder", .project),
+        ("companies", "Companies", "building.2", .project),
+        ("entities", "Other names", "sparkle", .project),
+        ("tags", "Tags", nil, .tag),
+    ]
+
+    private var rows: [Row] {
+        let known = Dictionary(uniqueKeysWithValues: Self.known.map { ($0.key, $0) })
+        let order = Self.known.map(\.key) + metadata.fields.map(\.key).filter {
+            known[$0] == nil && !Self.shownElsewhere.contains($0)
+        }
+        return order.compactMap { key in
+            let values = metadata.list(key)
+            guard !values.isEmpty else { return nil }
+            let field = known[key] ?? (key, key.replacingOccurrences(of: "_", with: " ").capitalized, nil, .temporal)
+            return Row(key: key, label: field.label, icon: field.icon, kind: field.kind,
+                       values: field.kind == .tag ? values.map { "#\($0)" } : values)
+        }
+    }
+
+    var body: some View {
+        if !rows.isEmpty {
+            Grid(alignment: .topLeading, horizontalSpacing: FieldNotes.Spacing.m,
+                 verticalSpacing: FieldNotes.Spacing.xs) {
+                ForEach(rows) { row in
+                    GridRow {
+                        Text(row.label.uppercased())
+                            .font(FieldNotes.Typography.metadata(10, weight: .semibold))
+                            .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
+                            .frame(height: 27)
+                            .gridColumnAlignment(.trailing)
+                        FieldNotesMetadataFlowLayout(spacing: FieldNotes.Spacing.xs) {
+                            ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                                FieldNotesMetadataPill(title: value, icon: row.icon, kind: row.kind)
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Log metadata")
+        }
+    }
+}
+
 private struct FieldNotesMetadataPill: View {
-    enum Kind { case temporal, project, tag }
+    enum Kind: Equatable { case temporal, project, tag, category(Color) }
 
     let title: String
     let icon: String?
@@ -967,11 +1044,16 @@ private struct FieldNotesMetadataPill: View {
         case .temporal: return FieldNotes.ColorToken.secondaryText
         case .project: return FieldNotes.ColorToken.primaryText
         case .tag: return FieldNotes.ColorToken.amber
+        case .category(let tint): return tint
         }
     }
 
     private var iconColor: Color {
-        kind == .project ? FieldNotes.ColorToken.mutedAmber : FieldNotes.ColorToken.tertiaryText
+        switch kind {
+        case .project: return FieldNotes.ColorToken.mutedAmber
+        case .category(let tint): return tint
+        case .temporal, .tag: return FieldNotes.ColorToken.tertiaryText
+        }
     }
 
     private var fill: Color {
@@ -979,6 +1061,7 @@ private struct FieldNotesMetadataPill: View {
         case .temporal: return FieldNotes.ColorToken.raisedSurface
         case .project: return FieldNotes.ColorToken.mutedAmber.opacity(0.08)
         case .tag: return FieldNotes.ColorToken.amber.opacity(0.09)
+        case .category(let tint): return tint.opacity(0.09)
         }
     }
 
@@ -987,6 +1070,7 @@ private struct FieldNotesMetadataPill: View {
         case .temporal: return FieldNotes.ColorToken.stroke
         case .project: return FieldNotes.ColorToken.mutedAmber.opacity(0.28)
         case .tag: return FieldNotes.ColorToken.amber.opacity(0.24)
+        case .category(let tint): return tint.opacity(0.3)
         }
     }
 }

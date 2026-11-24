@@ -1,3 +1,4 @@
+import CaptainsLogCore
 import Foundation
 
 struct CategoryFilter {
@@ -19,4 +20,9 @@ struct CategoryFilter {
         else { excluded.insert(category) }
     }
     mutating func selectAll() { excluded.removeAll() }
+
+    /// The name Settings and the CLI use for a category folder.
+    static func title(for folder: String) -> String {
+        Categorize.Category(name: folder)?.displayName ?? folder
+    }
 }
