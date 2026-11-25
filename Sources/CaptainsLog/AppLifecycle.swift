@@ -134,11 +134,51 @@ public final class AppLifecycle {
         queue[index].isPrepared = true
     }
 
+    /// Writes the content-free part of an event to the activity log. Payload strings
+    /// (messages, model names, stems) are dropped; stems become hashed entry IDs.
+    /// High-frequency progress and display-only events are skipped.
+    private static func recordActivity(_ event: Event) {
+        switch event {
+        case .recordingStarted: ActivityLog.record("recording.started")
+        case .recordingPaused: ActivityLog.record("recording.paused")
+        case .recordingResumed: ActivityLog.record("recording.resumed")
+        case .recordingFinishing: ActivityLog.record("recording.finishing")
+        case .recordingStopped: ActivityLog.record("recording.stopped")
+        case .recordingFailed: ActivityLog.record("recording.failed")
+        case .recordingError(let message):
+            if message != nil { ActivityLog.record("recording.error") }
+        case .modelState(.ready): ActivityLog.record("models.ready")
+        case .modelState(.error): ActivityLog.record("models.error")
+        case .modelState(.downloading): break
+        case .modelsMissing(let missing): ActivityLog.record("models.missing", [("missing", .bool(missing))])
+        case .modelDownloadStarted: ActivityLog.record("models.download-started")
+        case .modelDownloadFinished: ActivityLog.record("models.download-finished")
+        case .modelDownloadProgress: break
+        // Pipeline records runs, stages and failures for both the app and the CLI.
+        case .processingStage, .processingMessage, .processingError, .processingStem,
+             .processingProgress, .processingStarted, .processingCompleted, .processingFailed: break
+        case .workerStarted: ActivityLog.record("processing.worker-started")
+        case .processingInterrupted: ActivityLog.record("processing.interrupted")
+        case .processingPaused: ActivityLog.record("processing.paused")
+        case .workerDrained: ActivityLog.record("processing.worker-drained")
+        case .queueCompleted: ActivityLog.record("processing.queue-completed")
+        case .outputsDeleted: ActivityLog.record("outputs.deleted")
+        case .deletionFailed(let message):
+            if message != nil { ActivityLog.record("deletion.failed") }
+        case .updateChecking(let value): if value { ActivityLog.record("update.checking") }
+        case .updateInstalling(let value): if value { ActivityLog.record("update.installing") }
+        case .updateRestarting(let value): if value { ActivityLog.record("update.restarting") }
+        case .updateNeedsRestart(let value): if value { ActivityLog.record("update.needs-restart") }
+        case .terminating: ActivityLog.record("app.terminating")
+        }
+    }
+
     func discardQueued(stem: String) {
         queue.removeAll { $0.stem == stem }
     }
 
     func send(_ event: Event) {
+        Self.recordActivity(event)
         switch event {
         case .recordingStarted:
             guard canStartRecording else { return }

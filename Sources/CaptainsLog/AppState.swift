@@ -147,6 +147,7 @@ public final class AppState {
         // Set initial first-run state from config
         needsFirstRunDisplay = config.needsFirstRun
         configureLifecycle()
+        ActivityLog.record("app.launched", [("build", .environment)])
     }
 
     init(
@@ -359,6 +360,10 @@ public final class AppState {
 
     public func deleteEntry(stem: String, slug: String?) {
         guard canDeleteEntry(stem: stem) else { return }
+        defer {
+            loadEntries()
+            search.invalidateIndex(dataDir: config.dataDir)
+        }
         let candidates = Pipeline.deletionCandidatePaths(
             stem: stem,
             slug: slug,
@@ -386,11 +391,10 @@ public final class AppState {
                     continue
                 }
                 lifecycle.send(.deletionFailed("Couldn’t move \(URL(fileURLWithPath: path).lastPathComponent) to the Trash: \(error.localizedDescription)"))
-                break
+                return
             }
         }
-        loadEntries()
-        search.invalidateIndex(dataDir: config.dataDir)
+        ActivityLog.record("entry.trashed", [("entry", .entry(stem))])
     }
 
     /// Selects the speech model; a model that is not on disk downloads like any missing model.

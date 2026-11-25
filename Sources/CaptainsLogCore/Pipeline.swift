@@ -651,140 +651,175 @@ public enum Pipeline {
         progress: (@Sendable (Progress) -> Void)?,
         operations: Operations? = nil
     ) async throws -> Result {
-        try Task.checkCancellation()
-        // Keep the system awake even when the session is locked, without keeping
-        // the display lit. Release only after the processing worker has returned.
-        let activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiatedAllowingIdleSystemSleep, .idleSystemSleepDisabled],
-            reason: "Processing CaptainsLog recording"
-        )
-        defer { ProcessInfo.processInfo.endActivity(activity) }
+        try await recorded(
+            "pipeline.started", "pipeline.completed", "pipeline.failed",
+            [("entry", .entry(stem)), ("from", .stage(fromStage))]
+        ) { () async throws -> Result in
+            try Task.checkCancellation()
+            // Keep the system awake even when the session is locked, without keeping
+            // the display lit. Release only after the processing worker has returned.
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .idleSystemSleepDisabled],
+                reason: "Processing CaptainsLog recording"
+            )
+            defer { ProcessInfo.processInfo.endActivity(activity) }
 
-        let dataDirURL = URL(fileURLWithPath: dataDir)
-        // Stages reuse an existing manifest, slug or log. When the caller forces an
-        // earlier stage than the files on disk, those outputs describe the old text.
-        if stageOrder(fromStage) < stageOrder(detectNextStage(stem: stem, dataDir: dataDir)) {
-            try removeDerivedArtifacts(stem: stem, from: fromStage, dataDirURL: dataDirURL)
-        }
-        let categoryDiagnostics = DiagnosticLog(
-            path: dataDirURL
-                .appendingPathComponent(Directory.category.path)
-                .appendingPathComponent("\(stem).log")
-                .path
-            , label: "category"
-        )
-        await categoryDiagnostics.log("Pipeline processing began from \(fromStage.rawValue). Trace: \(categoryDiagnostics.path)")
-        AppPerformanceTrace.mark("pipeline-diagnostics-ready")
-        let date = extractDate(from: stem)
-        let recordingTime = extractRecordingTime(stem: stem, dataDirURL: dataDirURL)
-        AppPerformanceTrace.mark("pipeline-date-ready")
-        let promptConfig = CaptainsLogConfig.load().withDataDir(dataDir)
-        AppPerformanceTrace.mark("pipeline-config-ready")
+            let dataDirURL = URL(fileURLWithPath: dataDir)
+            // Stages reuse an existing manifest, slug or log. When the caller forces an
+            // earlier stage than the files on disk, those outputs describe the old text.
+            if stageOrder(fromStage) < stageOrder(detectNextStage(stem: stem, dataDir: dataDir)) {
+                try removeDerivedArtifacts(stem: stem, from: fromStage, dataDirURL: dataDirURL)
+            }
+            let categoryDiagnostics = DiagnosticLog(
+                path: dataDirURL
+                    .appendingPathComponent(Directory.category.path)
+                    .appendingPathComponent("\(stem).log")
+                    .path
+                , label: "category"
+            )
+            await categoryDiagnostics.log("Pipeline processing began from \(fromStage.rawValue). Trace: \(categoryDiagnostics.path)")
+            AppPerformanceTrace.mark("pipeline-diagnostics-ready")
+            let date = extractDate(from: stem)
+            let recordingTime = extractRecordingTime(stem: stem, dataDirURL: dataDirURL)
+            AppPerformanceTrace.mark("pipeline-date-ready")
+            let promptConfig = CaptainsLogConfig.load().withDataDir(dataDir)
+            AppPerformanceTrace.mark("pipeline-config-ready")
 
-        let transcribeOperation: TranscribeOperation
-        if let operations {
-            transcribeOperation = operations.transcribe
-        } else {
-            transcribeOperation = { audioPath, language in
-                try await Transcriber.transcribe(audioPath: audioPath, language: language) { fraction in
-                    progress?(Progress(stem: stem, stage: .transcribing, fraction: fraction))
+            let transcribeOperation: TranscribeOperation
+            if let operations {
+                transcribeOperation = operations.transcribe
+            } else {
+                transcribeOperation = { audioPath, language in
+                    try await Transcriber.transcribe(audioPath: audioPath, language: language) { fraction in
+                        progress?(Progress(stem: stem, stage: .transcribing, fraction: fraction))
+                    }
                 }
             }
-        }
 
-        let transcript = try await runTranscribe(
-            stem: stem, dataDirURL: dataDirURL, fromStage: fromStage,
-            language: language, progress: progress,
-            operation: transcribeOperation)
+            let transcript = try await runTranscribe(
+                stem: stem, dataDirURL: dataDirURL, fromStage: fromStage,
+                language: language, progress: progress,
+                operation: transcribeOperation)
 
-        let textOperations: Operations
-        if let operations {
-            textOperations = operations
-        } else {
-            try Task.checkCancellation()
-            let container = try await LLM.loadModel(modelId: modelId)
-            // Older partially processed entries keep their existing category/name and
-            // resume individual stages. Combining fresh metadata requires explicit CLI opt-in.
-            let combined: PipelineMetadata? = combinedMetadata && (try? Categorize.loadManifest(stem: stem, dataDirURL: dataDirURL)) == nil
-                ? PipelineMetadata(container: container, date: date, recordingTime: recordingTime) : nil
-            textOperations = Operations(
-                transcribe: { _, _ in "" },
-                cleanup: { transcript, config in
-                    try await Cleanup.cleanup(transcript: transcript, container: container, config: config)
-                },
-                categorize: { cleaned, config, diagnostic in
-                    if let combined {
-                        await diagnostic("Generating category, filename and metadata together.")
-                        let started = Date()
-                        let metadata = try await combined.result(logText: cleaned, config: config)
-                        await diagnostic("Combined metadata completed in \(String(format: "%.1f", Date().timeIntervalSince(started)))s.")
-                        return metadata.category
+            let textOperations: Operations
+            if let operations {
+                textOperations = operations
+            } else {
+                try Task.checkCancellation()
+                let loadStarted = Date()
+                let container = try await LLM.loadModel(modelId: modelId)
+                ActivityLog.record("llm.model-loaded", [("elapsed", .seconds(Date().timeIntervalSince(loadStarted)))])
+                // Older partially processed entries keep their existing category/name and
+                // resume individual stages. Combining fresh metadata requires explicit CLI opt-in.
+                let combined: PipelineMetadata? = combinedMetadata && (try? Categorize.loadManifest(stem: stem, dataDirURL: dataDirURL)) == nil
+                    ? PipelineMetadata(container: container, date: date, recordingTime: recordingTime) : nil
+                textOperations = Operations(
+                    transcribe: { _, _ in "" },
+                    cleanup: { transcript, config in
+                        try await Cleanup.cleanup(transcript: transcript, container: container, config: config)
+                    },
+                    categorize: { cleaned, config, diagnostic in
+                        if let combined {
+                            await diagnostic("Generating category, filename and metadata together.")
+                            let started = Date()
+                            let metadata = try await combined.result(logText: cleaned, config: config)
+                            await diagnostic("Combined metadata completed in \(String(format: "%.1f", Date().timeIntervalSince(started)))s.")
+                            return metadata.category
+                        }
+                        return try await Categorize.categorize(
+                            logText: cleaned,
+                            container: container,
+                            config: config,
+                            diagnostic: diagnostic
+                        )
+                    },
+                    filename: { cleaned, date in
+                        if let combined { return try await combined.result(logText: cleaned, config: promptConfig).filename }
+                        return try await Filename.generateFilename(logText: cleaned, date: date, container: container)
+                    },
+                    enrich: { cleaned, date, recordingTime, config in
+                        if let combined { return try await combined.result(logText: cleaned, config: config).enriched(logText: cleaned) }
+                        return try await Enrich.enrich(
+                            logText: cleaned,
+                            date: date,
+                            recordingTime: recordingTime,
+                            container: container,
+                            config: config
+                        )
                     }
-                    return try await Categorize.categorize(
-                        logText: cleaned,
-                        container: container,
-                        config: config,
-                        diagnostic: diagnostic
-                    )
-                },
-                filename: { cleaned, date in
-                    if let combined { return try await combined.result(logText: cleaned, config: promptConfig).filename }
-                    return try await Filename.generateFilename(logText: cleaned, date: date, container: container)
-                },
-                enrich: { cleaned, date, recordingTime, config in
-                    if let combined { return try await combined.result(logText: cleaned, config: config).enriched(logText: cleaned) }
-                    return try await Enrich.enrich(
-                        logText: cleaned,
-                        date: date,
-                        recordingTime: recordingTime,
-                        container: container,
-                        config: config
-                    )
-                }
+                )
+            }
+            let cleaned = try await runCleanup(
+                stem: stem, transcript: transcript, dataDirURL: dataDirURL,
+                fromStage: fromStage, config: promptConfig,
+                operation: textOperations.cleanup,
+                progress: progress)
+
+            let category = try await runCategorize(
+                stem: stem, cleaned: cleaned, dataDirURL: dataDirURL,
+                fromStage: fromStage, config: promptConfig,
+                operation: textOperations.categorize,
+                progress: progress, diagnostics: categoryDiagnostics)
+
+            let slugStem = try await runFilename(
+                stem: stem, cleaned: cleaned, date: date, dataDirURL: dataDirURL,
+                fromStage: fromStage, operation: textOperations.filename, progress: progress)
+
+            try await runEnrich(
+                stem: stem, slugStem: slugStem, cleaned: cleaned, date: date,
+                recordingTime: recordingTime, dataDirURL: dataDirURL,
+                fromStage: fromStage, config: promptConfig, category: category,
+                operation: textOperations.enrich,
+                progress: progress)
+
+            let audioPath = sourceAudioPath(stem: stem, dataDirURL: dataDirURL)
+            let transcriptPath = dataDirURL.appendingPathComponent(Directory.transcribed.path).appendingPathComponent("\(stem).md").path
+            let cleanedPath = dataDirURL.appendingPathComponent(Directory.logs.path).appendingPathComponent("\(stem).md").path
+            let renamedPath = dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(slugStem).md").path
+            let enrichedPath = dataDirURL.appendingPathComponent(Directory.enriched.path).appendingPathComponent(category.folderName).appendingPathComponent("\(slugStem).md").path
+
+            try Task.checkCancellation()
+            AppPerformanceTrace.mark("pipeline-completed")
+            progress?(Progress(stem: stem, stage: .done))
+            print("Pipeline complete!")
+            return Result(
+                audioPath: audioPath,
+                transcriptPath: transcriptPath,
+                cleanedPath: cleanedPath,
+                renamedPath: renamedPath,
+                enrichedPath: enrichedPath,
+                slug: "\(slugStem).md",
+                category: category
             )
         }
-        let cleaned = try await runCleanup(
-            stem: stem, transcript: transcript, dataDirURL: dataDirURL,
-            fromStage: fromStage, config: promptConfig,
-            operation: textOperations.cleanup,
-            progress: progress)
+    }
 
-        let category = try await runCategorize(
-            stem: stem, cleaned: cleaned, dataDirURL: dataDirURL,
-            fromStage: fromStage, config: promptConfig,
-            operation: textOperations.categorize,
-            progress: progress, diagnostics: categoryDiagnostics)
+    /// Records one stage that actually runs; skipped stages write nothing.
+    private static func recordingStage<T>(
+        _ stage: Stage, stem: String, _ body: () async throws -> T
+    ) async throws -> T {
+        try await recorded(
+            "stage.started", "stage.completed", "stage.failed",
+            [("entry", .entry(stem)), ("stage", .stage(stage))], body)
+    }
 
-        let slugStem = try await runFilename(
-            stem: stem, cleaned: cleaned, date: date, dataDirURL: dataDirURL,
-            fromStage: fromStage, operation: textOperations.filename, progress: progress)
-
-        try await runEnrich(
-            stem: stem, slugStem: slugStem, cleaned: cleaned, date: date,
-            recordingTime: recordingTime, dataDirURL: dataDirURL,
-            fromStage: fromStage, config: promptConfig, category: category,
-            operation: textOperations.enrich,
-            progress: progress)
-
-        let audioPath = sourceAudioPath(stem: stem, dataDirURL: dataDirURL)
-        let transcriptPath = dataDirURL.appendingPathComponent(Directory.transcribed.path).appendingPathComponent("\(stem).md").path
-        let cleanedPath = dataDirURL.appendingPathComponent(Directory.logs.path).appendingPathComponent("\(stem).md").path
-        let renamedPath = dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(slugStem).md").path
-        let enrichedPath = dataDirURL.appendingPathComponent(Directory.enriched.path).appendingPathComponent(category.folderName).appendingPathComponent("\(slugStem).md").path
-
-        try Task.checkCancellation()
-        AppPerformanceTrace.mark("pipeline-completed")
-        progress?(Progress(stem: stem, stage: .done))
-        print("Pipeline complete!")
-        return Result(
-            audioPath: audioPath,
-            transcriptPath: transcriptPath,
-            cleanedPath: cleanedPath,
-            renamedPath: renamedPath,
-            enrichedPath: enrichedPath,
-            slug: "\(slugStem).md",
-            category: category
-        )
+    /// Writes started, then completed or failed with the error type, each with elapsed time.
+    private static func recorded<T>(
+        _ startedEvent: StaticString, _ completedEvent: StaticString, _ failedEvent: StaticString,
+        _ fields: [ActivityLog.Field], _ body: () async throws -> T
+    ) async throws -> T {
+        let started = Date()
+        ActivityLog.record(startedEvent, fields)
+        do {
+            let value = try await body()
+            ActivityLog.record(completedEvent, fields + [("elapsed", .seconds(Date().timeIntervalSince(started)))])
+            return value
+        } catch {
+            ActivityLog.record(failedEvent, fields + [
+                ("error", .error(error)), ("elapsed", .seconds(Date().timeIntervalSince(started))),
+            ])
+            throw error
+        }
     }
 
     private static func runTranscribe(
@@ -809,11 +844,13 @@ public enum Pipeline {
             NSTemporaryDirectory(),
         ])
         AppPerformanceTrace.mark("pipeline-disk-ready")
-        let transcript = try await operation(audioPath, language)
-        try Task.checkCancellation()
-        try FileSystemGuard.writeText(transcript, to: transcriptPath)
-        AppPerformanceTrace.mark("pipeline-transcription-saved")
-        return transcript
+        return try await recordingStage(.transcribing, stem: stem) {
+            let transcript = try await operation(audioPath, language)
+            try Task.checkCancellation()
+            try FileSystemGuard.writeText(transcript, to: transcriptPath)
+            AppPerformanceTrace.mark("pipeline-transcription-saved")
+            return transcript
+        }
     }
 
     private static func runCleanup(
@@ -831,10 +868,12 @@ public enum Pipeline {
         }
         progress?(Progress(stem: stem, stage: .cleaning))
         print("[3/6] Cleaning up...")
-        let cleaned = try await operation(transcript, config)
-        try Task.checkCancellation()
-        try FileSystemGuard.writeText(cleaned, to: cleanedPath)
-        return cleaned
+        return try await recordingStage(.cleaning, stem: stem) {
+            let cleaned = try await operation(transcript, config)
+            try Task.checkCancellation()
+            try FileSystemGuard.writeText(cleaned, to: cleanedPath)
+            return cleaned
+        }
     }
 
     private static func runCategorize(
@@ -863,11 +902,13 @@ public enum Pipeline {
         await diagnostics.log("Category stage started for \(stem); cleaned source is \(cleaned.utf8.count) bytes.")
         let category: Categorize.Category
         do {
-            category = try await operation(
-                cleaned,
-                config,
-                { message in await diagnostics.log(message) }
-            )
+            category = try await recordingStage(.categorizing, stem: stem) {
+                try await operation(
+                    cleaned,
+                    config,
+                    { message in await diagnostics.log(message) }
+                )
+            }
         } catch {
             await diagnostics.log("Category stage failed (error type: \(String(reflecting: type(of: error)))).")
             throw error
@@ -908,8 +949,11 @@ public enum Pipeline {
         }
         progress?(Progress(stem: stem, stage: .naming))
         print("[5/6] Generating filename...")
-        let slug = try await operation(cleaned, date)
-        try Task.checkCancellation()
+        let slug = try await recordingStage(.naming, stem: stem) {
+            let generated = try await operation(cleaned, date)
+            try Task.checkCancellation()
+            return generated
+        }
         let generated = URL(fileURLWithPath: slug).deletingPathExtension().lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSafeSlug(slug), isSafeSlug(generated), !generated.hasPrefix(".") else {
@@ -962,9 +1006,11 @@ public enum Pipeline {
         guard stageOrder(fromStage) <= stageOrder(.enriching) else { return }
         progress?(Progress(stem: stem, stage: .enriching))
         print("[6/6] Enriching...")
-        let enriched = try await operation(cleaned, date, recordingTime, config)
-        try Task.checkCancellation()
-        try FileSystemGuard.writeText(enriched, to: enrichedPath)
+        try await recordingStage(.enriching, stem: stem) {
+            let enriched = try await operation(cleaned, date, recordingTime, config)
+            try Task.checkCancellation()
+            try FileSystemGuard.writeText(enriched, to: enrichedPath)
+        }
     }
 
     /// Removes the category, name and enriched outputs that `stage` will regenerate.

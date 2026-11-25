@@ -2292,6 +2292,36 @@ func runCoordinatorCoverageTests() async {
         try expect(try processingSleepAssertions().isEmpty, "Pipeline errors must release sleep prevention")
     }
 
+    await testAsync("ActivityLog: pipeline records stages and failures without log text") {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ActivityPipeline-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try ActivityLog.clear()
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("eval/suites/transcribe/history/audio/durins-volk.m4a")
+        let operations = Pipeline.Operations(
+            transcribe: { _, _ in "Darmok and Jalad at Tanagra." },
+            cleanup: { text, _ in text },
+            categorize: { _, _, _ in .personal },
+            filename: { _, _ in "2025-01-14-tanagra-fixture.md" },
+            enrich: { _, _, _, _ in throw Enrich.EnrichError.missingSummary }
+        )
+        do {
+            _ = try await Pipeline.runCommand(audioInput: fixture.path, dataDir: root.path, operations: operations)
+            try expect(false, "Expected injected enrichment failure")
+        } catch { try expect(error is Enrich.EnrichError) }
+        let log = ActivityLog.contents()
+        for stage in ["transcribing", "cleaning", "categorizing", "naming"] {
+            try expect(log.contains("stage.completed entry=") && log.contains("stage=\(stage) elapsed="), "Missing \(stage): \(log)")
+        }
+        try expect(log.contains("stage.failed") && log.contains("stage=enriching error=") && log.contains("missingSummary"), log)
+        try expect(log.contains("pipeline.failed"), log)
+        for word in ["Darmok", "Tanagra", "tanagra", "durins", "volk", root.path] {
+            try expect(!log.contains(word), "Activity log leaked \(word): \(log)")
+        }
+        try ActivityLog.clear()
+        try expect(ActivityLog.contents().isEmpty)
+    }
+
     await testAsync("AppState: recording after startup progress completes without restarting or unblocking pending work") {
         let defaults = UserDefaults.standard
         let launchKey = "CaptainsLogHasLaunched"
@@ -5210,6 +5240,54 @@ func runTests() async {
         try expect(!Enrich.hasSummary("date: \"2026-11-23\"\ntags:\n  - darmok"))
         try expect(!Enrich.hasSummary("date: \"2026-11-23\"\nsummary:"))
         try expect(!Enrich.hasSummary("summary: \"\""))
+    }
+
+    test("Enrich: rejected output shape describes structure without content") {
+        let yaml = """
+        date: "2026-11-23"
+        language: en
+        tags:
+          - darmok
+          - tamarian
+        persons:
+          - Dathon
+          - Dathon
+        entities:
+          - El-Adrel
+        Shaka when the walls fell: true
+          summary: Darmok and Jalad at Tanagra, alone on El-Adrel.
+        """
+        let shape = Enrich.OutputShape(yaml)
+        let line = ActivityLog.render("enrich.rejected", shape.fields, at: Date(timeIntervalSince1970: 0))
+        try expect(!Enrich.hasSummary(yaml))
+        try expect(line.contains("summary=indented"), line)
+        try expect(line.contains("keys=[date,language,tags,persons,entities]"), line)
+        try expect(line.contains("unknown_keys=1"), line)
+        try expect(line.contains("persons=2") && line.contains("repeated_items=1"), line)
+        for word in ["Darmok", "Dathon", "darmok", "Tanagra", "Shaka", "El-Adrel", "2026-11-23"] {
+            try expect(!line.contains(word), "Activity line leaked \(word): \(line)")
+        }
+        try expect(Enrich.OutputShape("```yaml\n- summary: Picard listened.\n```").fields
+            .contains { $0.0.description == "summary" && $0.1.rendered == "bulleted" })
+    }
+
+    test("ActivityLog: entries are hashed and errors keep only type and case") {
+        let stem = "2026-01-09_14-30-00 picard-tamarian-notes"
+        let entry = ActivityValue.entry(stem).rendered
+        try expect(entry.count == 8 && entry == ActivityValue.entry(stem).rendered && !stem.contains(entry))
+        let slugError = ActivityValue.error(Pipeline.PipelineError.invalidSlug(value: "dathon-at-el-adrel")).rendered
+        try expect(slugError.contains("invalidSlug") && !slugError.contains("dathon"), slugError)
+        let summaryError = ActivityValue.error(Enrich.EnrichError.missingSummary).rendered
+        try expect(summaryError.contains("missingSummary") && !summaryError.contains("without"), summaryError)
+        let nsError = ActivityValue.error(NSError(domain: "LLM", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Model file not found: /Users/geordi/darmok.gguf",
+        ])).rendered
+        try expect(nsError.contains("LLM#1") && !nsError.contains("geordi"), nsError)
+        let exhausted = ActivityLog.render("stage.failed", [
+            ("error", .error(LLM.LLMError.contextExhausted(promptTokens: 6_000, generatedTokens: 240, allocatedContextTokens: 6_400))),
+        ], at: Date(timeIntervalSince1970: 0))
+        try expect(exhausted.contains("contextExhausted") && exhausted.contains("error.prompt_tokens=6000")
+            && exhausted.contains("error.context=6400"), exhausted)
     }
 
     test("DateStamp: machine dates use Gregorian years and ASCII digits") {

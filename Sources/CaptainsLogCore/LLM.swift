@@ -18,7 +18,7 @@ public enum LLM {
     }
 
 
-    enum LLMError: LocalizedError, Equatable {
+    enum LLMError: LocalizedError, Equatable, ActivityDescribable {
         case invalidGrammar
         case invalidModelContextSize(Int)
         case promptTooLarge(promptTokens: Int, modelContextTokens: Int)
@@ -40,6 +40,21 @@ public enum LLM {
                 return "Generation reached its \(tokens)-token output limit before finishing. The partial output was discarded."
             case .contextExhausted(let promptTokens, let generatedTokens, let allocatedContextTokens):
                 return "Generation exhausted its allocated \(allocatedContextTokens)-token context after a \(promptTokens)-token prompt and \(generatedTokens) output tokens. The partial output was discarded."
+            }
+        }
+
+        /// Token counts only, so context failures can be diagnosed from the activity log.
+        var activityFields: [ActivityLog.Field] {
+            switch self {
+            case .invalidGrammar: return []
+            case .invalidModelContextSize(let tokens): return [("model_context", .int(tokens))]
+            case .promptTooLarge(let prompt, let context):
+                return [("prompt_tokens", .int(prompt)), ("model_context", .int(context))]
+            case .requestedOutputTooLarge(let prompt, let requested, let context):
+                return [("prompt_tokens", .int(prompt)), ("max_tokens", .int(requested)), ("model_context", .int(context))]
+            case .contextExhausted(let prompt, let generated, let context):
+                return [("prompt_tokens", .int(prompt)), ("generated_tokens", .int(generated)), ("context", .int(context))]
+            case .outputLimitReached(let tokens): return [("max_tokens", .int(tokens))]
             }
         }
     }
@@ -326,6 +341,20 @@ public enum LLM {
         // the accumulated bytes once rather than each token piece separately.
         var output: [UInt8] = []
         var reachedEndOfGeneration = false
+        var generatedTokens = 0
+        let started = Date()
+        var end: StaticString = "interrupted"
+        defer {
+            ActivityLog.record("llm.generate", [
+                ("end", .label(end)),
+                ("prompt_tokens", .int(promptTokenCount)),
+                ("generated_tokens", .int(generatedTokens)),
+                ("generation_limit", .int(generationLimit)),
+                ("max_tokens", .int(maxTokens)),
+                ("context", .int(allocatedContextSize)),
+                ("elapsed", .seconds(Date().timeIntervalSince(started))),
+            ])
+        }
         for tokenIndex in 0..<generationLimit {
             try NativeInferenceLifecycle.shared.checkCancellation()
             let token = sampleToken()
@@ -337,6 +366,7 @@ public enum LLM {
             }
 
             output += tokenBytes(token)
+            generatedTokens = tokenIndex + 1
             try decodeToken(token)
             if (tokenIndex + 1).isMultiple(of: 256) {
                 diagnostic?("Generation still running: \(tokenIndex + 1) token(s) decoded, \(output.count) output bytes.")
@@ -352,8 +382,10 @@ public enum LLM {
         }
         if !reachedEndOfGeneration {
             if maxTokens > 0 && generationLimit == maxTokens {
+                end = "output-limit"
                 throw LLMError.outputLimitReached(maxTokens)
             }
+            end = "context-exhausted"
             throw LLMError.contextExhausted(
                 promptTokens: promptTokenCount,
                 generatedTokens: generationLimit,
@@ -361,6 +393,7 @@ public enum LLM {
             )
         }
 
+        end = "end-of-output"
         return String(decoding: output, as: UTF8.self)
     }
 

@@ -7,7 +7,7 @@ struct CL: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "cl",
         abstract: "CaptainsLog command-line interface.",
-        subcommands: [EvalBatch.self, Ping.self, Record.self, Warm.self, Transcribe.self, CleanupCommand.self, CategorizeCommand.self, FilenameCommand.self, EnrichCommand.self, PipelineCommand.self, ResumeCommand.self, DeleteOutputsCommand.self, ListCommand.self, SearchIndexCommand.self, SearchCommand.self, ConfigCommand.self, ModelsCommand.self, UpdateCommand.self, VoxtralCheckCommand.self]
+        subcommands: [EvalBatch.self, Ping.self, Record.self, Warm.self, Transcribe.self, CleanupCommand.self, CategorizeCommand.self, FilenameCommand.self, EnrichCommand.self, PipelineCommand.self, ResumeCommand.self, DeleteOutputsCommand.self, ListCommand.self, SearchIndexCommand.self, SearchCommand.self, ConfigCommand.self, ModelsCommand.self, UpdateCommand.self, VoxtralCheckCommand.self, ActivityCommand.self]
     )
 }
 
@@ -381,6 +381,25 @@ struct ResumeCommand: AsyncParsableCommand {
                 modelId: model,
                 progress: progress
             )
+        }
+    }
+}
+
+struct ActivityCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "activity",
+        abstract: "Print the content-free activity log that Settings > Diagnostics copies."
+    )
+
+    @Flag(help: "Delete the activity log instead of printing it.")
+    var clear = false
+
+    func run() throws {
+        if clear {
+            try ActivityLog.clear()
+            print("Cleared \(ActivityLog.fileURL.path)")
+        } else {
+            print(ActivityLog.contents(), terminator: "")
         }
     }
 }

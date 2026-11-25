@@ -1334,6 +1334,7 @@ private struct FieldNotesSettingsView: View {
     @CLState private var storageMessage = ""
     @CLState private var activeEngine: TranscriptionEngine?
     @CLState private var modelList: [ModelStorage.Model] = []
+    @CLState private var activityMessage = ""
 
     var body: some View {
         @Bindable var state = appState
@@ -1427,6 +1428,8 @@ private struct FieldNotesSettingsView: View {
                 }
                 section("Updates") { updatePreferences }
                 section("Processing outputs") { FieldNotesProcessingOutputControls(appState: appState) }
+
+                section("Diagnostics") { diagnosticsControls }
 
                 section("About") {
                     HStack(spacing: 12) {
@@ -1545,6 +1548,35 @@ private struct FieldNotesSettingsView: View {
                     .frame(height: 48, alignment: .topLeading)
                     .help(appState.updates.message)
             }
+        }
+    }
+
+    private var diagnosticsControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            helper("CaptainsLog keeps an activity log of what it does and how each step ends: stages, timings, token counts and error types. It never contains your recordings, transcripts, notes, filenames or model output, so you can share it when reporting a problem.")
+            HStack(spacing: 8) {
+                FieldNotesButton(title: "Copy activity log", kind: .secondary) {
+                    Task {
+                        let text = await Task.detached(priority: .utility) { ActivityLog.contents() }.value
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        let lines = text.split(separator: "\n").count
+                        activityMessage = lines == 0 ? "The activity log is empty."
+                            : "Copied \(lines) line\(lines == 1 ? "" : "s") to the clipboard."
+                    }
+                }
+                FieldNotesButton(title: "Clear", kind: .secondary) {
+                    Task {
+                        let result = await Task.detached(priority: .utility) { Result { try ActivityLog.clear() } }.value
+                        switch result {
+                        case .success: activityMessage = "Activity log cleared."
+                        case .failure(let error): activityMessage = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            helper(activityMessage)
+                .opacity(activityMessage.isEmpty ? 0 : 1)
         }
     }
 

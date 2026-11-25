@@ -49,8 +49,12 @@ public enum Enrich {
                 seed: seed.map { $0 &+ UInt32(attempt) },
                 diagnostic: diagnostic
             )
-            if hasSummary(yaml) { break }
+            if hasSummary(yaml) {
+                ActivityLog.record("enrich.accepted", [("attempt", .int(attempt + 1))])
+                break
+            }
             Logger.llm.info("Enrichment output has no summary (attempt \(attempt + 1)).")
+            ActivityLog.record("enrich.rejected", [("attempt", .int(attempt + 1))] + OutputShape(yaml).fields)
             if attempt == 1 { throw EnrichError.missingSummary }
         }
 
@@ -159,6 +163,98 @@ public enum Enrich {
         return lines.dropFirst(index + 1).first.map {
             $0.hasPrefix(" ") && !$0.trimmingCharacters(in: .whitespaces).isEmpty
         } ?? false
+    }
+
+    /// Describes a rejected enrichment by structure only, for the activity log.
+    /// Model-written key names are matched against the schema and only the
+    /// schema's own literals are written; unknown keys are counted, never named.
+    struct OutputShape {
+        static let schemaKeys: [StaticString] = [
+            "date", "recording_time", "language", "categories", "tags",
+            "persons", "projects", "companies", "entities", "summary",
+        ]
+        private static let listKeys: [StaticString] = ["categories", "tags", "persons", "projects", "companies", "entities"]
+
+        var keys: [StaticString] = []
+        var unknownKeys = 0
+        var repeatedKeys = 0
+        var listCounts: [String: Int] = [:]
+        var repeatedListItems = 0
+        var summaryForm: StaticString = "absent"
+        var lines = 0
+        var bytes = 0
+        var fenced = false
+        var thinking = false
+        var frontmatterDelimiters = 0
+
+        init(_ yaml: String) {
+            let allLines = yaml.components(separatedBy: .newlines)
+            lines = allLines.count
+            bytes = yaml.utf8.count
+            fenced = yaml.contains("```")
+            thinking = yaml.contains("<think>") || yaml.contains("</think>")
+            frontmatterDelimiters = allLines.filter { $0.trimmingCharacters(in: .whitespaces) == "---" }.count
+            summaryForm = Self.summaryForm(allLines)
+
+            var seen: Set<String> = []
+            var currentList: String?
+            var items: [String: [String]] = [:]
+            for line in allLines {
+                if let colon = line.firstIndex(of: ":"), colon > line.startIndex,
+                   !line.hasPrefix(" "), !line.hasPrefix("-"), !line.hasPrefix("\t") {
+                    let key = String(line[..<colon])
+                    currentList = Self.listKeys.contains { $0.description == key } ? key : nil
+                    if let literal = Self.schemaKeys.first(where: { $0.description == key }) {
+                        if seen.insert(key).inserted { keys.append(literal) } else { repeatedKeys += 1 }
+                    } else {
+                        unknownKeys += 1
+                    }
+                    continue
+                }
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if let currentList, trimmed.hasPrefix("- ") {
+                    items[currentList, default: []].append(String(trimmed.dropFirst(2)).lowercased())
+                }
+            }
+            for (key, values) in items {
+                listCounts[key] = values.count
+                repeatedListItems += values.count - Set(values).count
+            }
+        }
+
+        private static func summaryForm(_ lines: [String]) -> StaticString {
+            // Acceptance is hasSummary's decision; only rejected forms are classified here.
+            if Enrich.hasSummary(lines.joined(separator: "\n")) { return "accepted" }
+            if lines.contains(where: { $0.hasPrefix("summary:") }) { return "empty" }
+            let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            if trimmed.contains(where: { $0.hasPrefix("summary:") }) { return "indented" }
+            if trimmed.contains(where: { $0.hasPrefix("- summary:") }) { return "bulleted" }
+            if trimmed.contains(where: { $0.lowercased().hasPrefix("\"summary\"") }) { return "quoted-key" }
+            if trimmed.contains(where: { $0.lowercased().hasPrefix("summary:") }) { return "capitalized" }
+            if lines.contains(where: { $0.lowercased().contains("summary") }) { return "mentioned" }
+            return "absent"
+        }
+
+        var fields: [ActivityLog.Field] {
+            var result: [ActivityLog.Field] = [
+                ("summary", .label(summaryForm)),
+                ("keys", .labels(keys)),
+                ("unknown_keys", .int(unknownKeys)),
+                ("repeated_keys", .int(repeatedKeys)),
+            ]
+            for key in Self.listKeys {
+                if let count = listCounts[key.description] { result.append((key, .int(count))) }
+            }
+            result += [
+                ("repeated_items", .int(repeatedListItems)),
+                ("lines", .int(lines)),
+                ("bytes", .int(bytes)),
+                ("fenced", .bool(fenced)),
+                ("think_tags", .bool(thinking)),
+                ("delimiters", .int(frontmatterDelimiters)),
+            ]
+            return result
+        }
     }
 
     static func userMessage(logText: String) -> String {

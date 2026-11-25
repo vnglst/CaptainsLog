@@ -79,15 +79,16 @@ public final class ProcessingCoordinator {
     func canQueueReprocessing(stem: String) -> Bool { lifecycle.canQueue(stem: stem) }
 
     @discardableResult
-    private func enqueue(_ request: Request) -> Bool {
+    private func enqueue(_ request: Request, reason: StaticString) -> Bool {
         guard lifecycle.enqueue(stem: request.stem, prepared: request.context != nil) else { return false }
+        ActivityLog.record("processing.queued", [("entry", .entry(request.stem)), ("reason", .label(reason))])
         requests[request.stem] = request
         return true
     }
 
     /// Recordings may wait for model readiness; startProcessing supplies their context.
     func queueProcessing(stem: String) {
-        enqueue(Request(stem: stem, fromStage: .transcribing, context: nil))
+        enqueue(Request(stem: stem, fromStage: .transcribing, context: nil), reason: "new-recording")
     }
 
     func startProcessing(
@@ -127,7 +128,7 @@ public final class ProcessingCoordinator {
         onComplete: @escaping () -> Void, onError: @escaping (Error) -> Void
     ) {
         let context = Context(dataDir: dataDir, onProgress: onComplete, onError: onError)
-        enqueue(Request(stem: stem, fromStage: fromStage, context: modelsReady ? context : nil))
+        enqueue(Request(stem: stem, fromStage: fromStage, context: modelsReady ? context : nil), reason: "resume")
         startWorker()
     }
 
@@ -159,7 +160,7 @@ public final class ProcessingCoordinator {
             }
         }
         let context = Context(dataDir: dataDir, onProgress: onComplete, onError: onError)
-        enqueue(Request(stem: stem, fromStage: .transcribing, context: modelsReady ? context : nil))
+        enqueue(Request(stem: stem, fromStage: .transcribing, context: modelsReady ? context : nil), reason: "reprocess")
         startWorker()
         return true
     }
@@ -172,7 +173,7 @@ public final class ProcessingCoordinator {
         let context = Context(dataDir: dataDir, onProgress: onProgress, onError: onError, refreshOnError: true)
         var added = false
         for entry in pendingEntries {
-            if enqueue(Request(stem: entry.stem, fromStage: nil, context: modelsReady ? context : nil)) { added = true }
+            if enqueue(Request(stem: entry.stem, fromStage: nil, context: modelsReady ? context : nil), reason: "pending") { added = true }
         }
         if added { drainCallbacks.append(onComplete) }
         startWorker()
@@ -282,7 +283,9 @@ public final class ProcessingCoordinator {
         }
     }
 
+    /// Pipeline records its own failures; preparation fails before it runs.
     func recordPreparationFailure(_ error: Error, for stem: String) {
+        ActivityLog.record("processing.preparation-failed", [("entry", .entry(stem)), ("error", .error(error))])
         if hasScheduledWork {
             lifecycle.send(.processingFailed(stem, error.localizedDescription))
             return
