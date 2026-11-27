@@ -2092,6 +2092,18 @@ func runCoreCoverageTests() {
         try expect(!pathless.canRevealInFinder, "pathless entry should not reveal in Finder")
     }
 
+    test("Log details preview: first two values per group, overflow count, tags space-separated") {
+        let preview = logDetailsPreview([
+            (values: ["Geordi La Forge", "Jean-Luc Picard", "Dathon", "Data", "Deanna Troi"], isTag: false),
+            (values: ["Metaphor Notebook"], isTag: false),
+            (values: [], isTag: false),
+            (values: ["#language", "#translation", "#transporters", "#communication"], isTag: true),
+        ])
+        try expect(preview == "Geordi La Forge, Jean-Luc Picard +3 · Metaphor Notebook · #language #translation +2",
+                   "Collapsed details should preview the first values of each non-empty group")
+        try expect(logDetailsPreview([]) == "", "No metadata gives an empty preview")
+    }
+
     test("Entry navigation state: selecting a log opens detail and back clears selection") {
         let entry = LogEntry(
             stem: "2025-01-14-0830",

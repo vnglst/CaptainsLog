@@ -792,11 +792,13 @@ private struct FieldNotesEntryDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            toolbar
             Rectangle().fill(FieldNotes.ColorToken.stroke).frame(height: 1)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: FieldNotes.Spacing.l) {
+                    titleBlock
+
                     if let summary = entry.summary, !summary.isEmpty {
                         Text(summary)
                             .font(FieldNotes.Typography.logSummary)
@@ -838,53 +840,57 @@ private struct FieldNotesEntryDetailView: View {
         .onExitCommand(perform: onBack)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: FieldNotes.Spacing.m) {
-            HStack(spacing: FieldNotes.Spacing.s) {
-                Button(action: onBack) {
-                    Label("All entries", systemImage: "chevron.left")
-                        .font(FieldNotes.Typography.body(13, weight: .medium))
-                        .foregroundStyle(FieldNotes.ColorToken.secondaryText)
-                        .padding(.horizontal, FieldNotes.Spacing.s)
-                        .frame(minHeight: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("[", modifiers: .command)
-                .accessibilityHint("Returns to the list of entries")
+    private var toolbar: some View {
+        HStack(spacing: FieldNotes.Spacing.s) {
+            Button(action: onBack) {
+                Label("All entries", systemImage: "chevron.left")
+                    .font(FieldNotes.Typography.body(13, weight: .medium))
+                    .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+                    .padding(.horizontal, FieldNotes.Spacing.s)
+                    .frame(minHeight: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("[", modifiers: .command)
+            .accessibilityHint("Returns to the list of entries")
 
-                Spacer()
+            Spacer()
 
+            Button {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(transcription, forType: .string)
+            } label: {
+                Label(copied ? "Copied" : "Copy transcription", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .padding(.horizontal, FieldNotes.Spacing.s)
+                    .frame(minHeight: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .font(FieldNotes.Typography.body(12, weight: .medium))
+            .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+            .disabled(transcription.isEmpty)
+            .accessibilityHint("Copies the complete cleaned transcription without summary or metadata")
+
+            if !entry.path.isEmpty {
                 Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(transcription, forType: .string)
+                    NSWorkspace.shared.selectFile(entry.path, inFileViewerRootedAtPath: "")
                 } label: {
-                    Label(copied ? "Copied" : "Copy transcription", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Text("Reveal in Finder")
                         .padding(.horizontal, FieldNotes.Spacing.s)
                         .frame(minHeight: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .font(FieldNotes.Typography.body(12, weight: .medium))
-                .foregroundStyle(FieldNotes.ColorToken.secondaryText)
-                .disabled(transcription.isEmpty)
-                .accessibilityHint("Copies the complete cleaned transcription without summary or metadata")
-
-                if !entry.path.isEmpty {
-                    Button {
-                        NSWorkspace.shared.selectFile(entry.path, inFileViewerRootedAtPath: "")
-                    } label: {
-                        Text("Reveal in Finder")
-                            .padding(.horizontal, FieldNotes.Spacing.s)
-                            .frame(minHeight: 34)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .font(FieldNotes.Typography.body(12, weight: .medium))
-                    .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
-                }
+                .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
             }
+        }
+        .padding(.horizontal, FieldNotes.Spacing.xl)
+        .padding(.vertical, FieldNotes.Spacing.s)
+    }
 
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: FieldNotes.Spacing.m) {
             Text(entry.displayName)
                 .font(FieldNotes.Typography.title(28))
                 .foregroundStyle(FieldNotes.ColorToken.primaryText)
@@ -911,9 +917,8 @@ private struct FieldNotesEntryDetailView: View {
             }
 
             FieldNotesMetadataSection(metadata: entry.metadata)
+                .id(entry.path)
         }
-        .padding(.horizontal, FieldNotes.Spacing.xl)
-        .padding(.vertical, FieldNotes.Spacing.l)
     }
 
     /// Categories the model assigned, falling back to the folder the log is filed in.
@@ -951,9 +956,24 @@ private struct FieldNotesEntryDetailView: View {
     }
 }
 
+/// One line for folded log details, e.g.
+/// "Geordi La Forge, Jean-Luc Picard +3 · Metaphor Notebook · #language #translation +2".
+/// Tag values arrive already prefixed with "#".
+func logDetailsPreview(_ groups: [(values: [String], isTag: Bool)], perGroup: Int = 2) -> String {
+    groups.filter { !$0.values.isEmpty }.map { group in
+        let shown = group.values.prefix(perGroup).joined(separator: group.isTag ? " " : ", ")
+        let hidden = group.values.count - perGroup
+        return hidden > 0 ? "\(shown) +\(hidden)" : shown
+    }.joined(separator: " · ")
+}
+
 /// Every frontmatter list or value not already shown in the header, with a label per field.
 private struct FieldNotesMetadataSection: View {
     let metadata: Frontmatter
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @CLState private var isExpanded = false
+    @CLState private var isHovered = false
 
     private struct Row: Identifiable {
         let key: String
@@ -989,27 +1009,67 @@ private struct FieldNotesMetadataSection: View {
     }
 
     var body: some View {
+        let rows = self.rows
         if !rows.isEmpty {
-            Grid(alignment: .topLeading, horizontalSpacing: FieldNotes.Spacing.m,
-                 verticalSpacing: FieldNotes.Spacing.xs) {
-                ForEach(rows) { row in
-                    GridRow {
-                        Text(row.label.uppercased())
-                            .font(FieldNotes.Typography.metadata(10, weight: .semibold))
-                            .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
-                            .frame(height: 27)
-                            .gridColumnAlignment(.trailing)
-                        FieldNotesMetadataFlowLayout(spacing: FieldNotes.Spacing.xs) {
-                            ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
-                                FieldNotesMetadataPill(title: value, icon: row.icon, kind: row.kind)
-                            }
+            VStack(alignment: .leading, spacing: FieldNotes.Spacing.xs) {
+                disclosure(preview: logDetailsPreview(rows.map { (values: $0.values, isTag: $0.kind == .tag) }))
+                if isExpanded {
+                    grid(rows).transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func disclosure(preview: String) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: FieldNotes.Spacing.xs) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                Text("DETAILS")
+                    .font(FieldNotes.Typography.metadata(10, weight: .semibold))
+                Text(preview)
+                    .font(FieldNotes.Typography.metadata(11))
+                    .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .opacity(isExpanded ? 0 : 1)
+                    .accessibilityHidden(isExpanded)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isHovered ? FieldNotes.ColorToken.secondaryText : FieldNotes.ColorToken.tertiaryText)
+            .frame(minHeight: 27)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("Log details")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed. \(preview)")
+        .accessibilityHint(isExpanded ? "Hides log metadata" : "Shows all log metadata")
+    }
+
+    private func grid(_ rows: [Row]) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: FieldNotes.Spacing.m,
+             verticalSpacing: FieldNotes.Spacing.xs) {
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.label.uppercased())
+                        .font(FieldNotes.Typography.metadata(10, weight: .semibold))
+                        .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
+                        .frame(height: 27)
+                        .gridColumnAlignment(.trailing)
+                    FieldNotesMetadataFlowLayout(spacing: FieldNotes.Spacing.xs) {
+                        ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                            FieldNotesMetadataPill(title: value, icon: row.icon, kind: row.kind)
                         }
                     }
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Log metadata")
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Log metadata")
     }
 }
 
