@@ -4772,6 +4772,31 @@ func runTests() async {
         try expect(CaptainsLogConfig.load().categoryDescriptions == nil, "A pending edit cannot restore removed details")
     }
 
+    test("ConfigManager: renaming a category keeps its position and details") {
+        let previous = CaptainsLogConfig.load()
+        defer { try? previous.save() }
+        var config = previous
+        config.categories = ["personal", "tamarian", "engineering"]
+        config.categoryDescriptions = ["tamarian": "Darmok encounter."]
+        try config.save()
+
+        let manager = ConfigManager(loadContextFiles: false)
+        try expect(manager.renameCategory("tamarian", to: "Tamarian Language") == "tamarian_language")
+        // No flush: processing started right after a rename must see name and details together.
+        let saved = CaptainsLogConfig.load()
+        try expect(saved.categories == ["personal", "tamarian_language", "engineering"])
+        try expect(saved.categoryDescriptions == ["tamarian_language": "Darmok encounter."])
+
+        // A built-in description follows the category under its new name.
+        try expect(manager.renameCategory("personal", to: "Off Duty") == "off_duty")
+        try expect(manager.categoryDescriptions["off_duty"] == Categorize.defaultDescription(for: "personal"))
+
+        try expect(manager.renameCategory("engineering", to: "Off-duty") == nil, "Names must stay unique")
+        try expect(manager.renameCategory("engineering", to: " & ") == nil, "Empty names are rejected")
+        try expect(manager.renameCategory("engineering", to: "Engineering") == "engineering")
+        try expect(manager.categories == ["off_duty", "tamarian_language", "engineering"])
+    }
+
     test("ConfigManager: saving one category's details keeps other categories' details from disk") {
         let previous = CaptainsLogConfig.load()
         defer { try? previous.save() }
@@ -5638,8 +5663,8 @@ func runTests() async {
     }
 
     test("Categories: both prompts render custom details, built-in defaults, and display names") {
-        let personal = "family, friends, health, home, hobbies, travel, private reflection, and non-work life."
-        let professional = "paid work, colleagues, management, teams, companies, career, planning, meetings, delivery, and work-adjacent professional development."
+        let personal = "Family, friends, health, home and hobbies."
+        let professional = "Paid work, colleagues, meetings and career."
         let details = "Darmok encounter.\nTamarian language analysis."
         let config = CaptainsLogConfig(
             dataDir: CaptainsLogConfig.load().dataDir,

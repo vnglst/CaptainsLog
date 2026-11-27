@@ -25,6 +25,7 @@ public final class ConfigManager {
     }
     public var categories: [String] {
         didSet {
+            guard !isApplyingRename else { return }
             let retained = Set(categories)
             categoryDescriptions = categoryDescriptions.filter { retained.contains($0.key) }
             // Category changes must be visible to processing started immediately afterwards.
@@ -34,7 +35,7 @@ public final class ConfigManager {
     }
     public var categoryDescriptions: [String: String] {
         didSet {
-            guard categoryDescriptions != oldValue else { return }
+            guard categoryDescriptions != oldValue, !isApplyingRename else { return }
             // Only categories edited here are written; others keep what is on disk.
             for key in Set(categoryDescriptions.keys).union(oldValue.keys)
             where categoryDescriptions[key] != oldValue[key] {
@@ -44,6 +45,35 @@ public final class ConfigManager {
             categoryDescriptionsSaveTask = Self.debounced { [weak self] in self?.flushCategoryDescriptionsSave() }
         }
     }
+    /// Set while a rename copies its saved result into memory, so the setters do not save again.
+    private var isApplyingRename = false
+
+    /// See `CaptainsLogConfig.renameCategory`. Saves the name and its details in one write,
+    /// so processing never reads the new name without its details.
+    @discardableResult
+    public func renameCategory(_ raw: String, to name: String) -> String? {
+        // Pending detail edits must be on disk before the rename carries them over.
+        flushCategoryDescriptionsSave()
+        var renamed: String?
+        var details: String?
+        do {
+            try CaptainsLogConfig.update { cfg in
+                renamed = cfg.renameCategory(raw, to: name)
+                details = renamed.flatMap { cfg.categoryDescriptions?[$0] }
+            }
+        } catch {
+            logWarning("Failed to rename category: \(error.localizedDescription)")
+            return nil
+        }
+        guard let renamed, renamed != raw, let index = categories.firstIndex(of: raw) else { return renamed }
+        isApplyingRename = true
+        defer { isApplyingRename = false }
+        categories[index] = renamed
+        categoryDescriptions[raw] = nil
+        categoryDescriptions[renamed] = details
+        return renamed
+    }
+
     // Only changed fields are saved: views echo reloaded values back, and a reload
     // that failed to read one file must not overwrite it when the other is edited.
     public var personalContext: String {

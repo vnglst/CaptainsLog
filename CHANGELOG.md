@@ -12,7 +12,7 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
-- Add category details to Context to help CaptainsLog categorize future logs.
+- Add category details to Context to help CaptainsLog categorize future logs. Categories are edited in a standard macOS list: + and − below it, drag to reorder, and the selected category's name and description underneath. Renaming applies to new logs; filed logs keep their folder. The built-in descriptions are shorter.
 - Reprocess a single log from a chosen point: category, name and metadata only, from cleanup (keeps the transcript), or everything. Outdated results of the redone steps are removed, including copies in a previous category folder.
 - Delete processing outputs from a chosen stage for all recordings, in Settings or with `cl delete-outputs --from cleanup|metadata`, to keep transcripts and redo only later stages.
 - Transcribe with Voxtral instead of Whisper (ADR-031): it detects the language automatically and uses the corrected words from the spelling list, which makes names and Dutch transcripts more accurate. Macs with 32 GB use Voxtral Small (15 GB download); 16 GB Macs use Voxtral Mini (6 GB). Settings → Models switches between them and can move the unused model to the Trash. Whisper, WhisperKit and transcription during recording are removed; transcription starts after recording.

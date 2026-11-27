@@ -27,6 +27,23 @@ public struct CaptainsLogConfig: Codable, Sendable {
         let kept = (descriptions ?? [:]).filter { retained.contains($0.key) }
         return kept.isEmpty ? nil : kept
     }
+    /// Renames a category in place and keeps its details under the new name. New logs use
+    /// the new folder; filed logs stay where they are. Returns the new raw value, or nil
+    /// when the name is invalid or taken.
+    public mutating func renameCategory(_ raw: String, to name: String) -> String? {
+        var renamedCategories = configuredCategories.map(\.rawValue)
+        guard let renamed = Categorize.Category(name: name)?.rawValue,
+              let index = renamedCategories.firstIndex(of: raw) else { return nil }
+        guard renamed != raw else { return raw }
+        guard !renamedCategories.contains(renamed) else { return nil }
+        var descriptions = categoryDescriptions ?? [:]
+        descriptions[renamed] = Categorize.effectiveDescription(for: raw, in: descriptions)
+            .flatMap { Categorize.descriptionOverride($0, for: renamed) }
+        renamedCategories[index] = renamed
+        categories = renamedCategories
+        categoryDescriptions = prunedCategoryDescriptions(descriptions)
+        return renamed
+    }
     public var configuredCategories: [Categorize.Category] {
         let parsed = (categories ?? Categorize.Category.allCases.map(\.rawValue))
             .compactMap { Categorize.Category(name: $0) }

@@ -130,11 +130,11 @@ public enum Categorize {
     public static func defaultDescription(for rawValue: String) -> String? {
         switch rawValue {
         case Category.personal.rawValue:
-            return "family, friends, health, home, hobbies, travel, private reflection, and non-work life."
+            return "Family, friends, health, home and hobbies."
         case Category.professional.rawValue:
-            return "paid work, colleagues, management, teams, companies, career, planning, meetings, delivery, and work-adjacent professional development."
+            return "Paid work, colleagues, meetings and career."
         case Category.sideProject.rawValue:
-            return "independent projects, experiments, learning projects, open-source work, apps, tools, writing, or creative/technical projects outside paid work."
+            return "Own projects, experiments and learning outside paid work."
         default:
             return nil
         }
