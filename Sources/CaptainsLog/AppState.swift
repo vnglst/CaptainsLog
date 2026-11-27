@@ -429,9 +429,40 @@ public final class AppState {
         }
     }
 
+    /// Asks Finder to move the item. macOS lets only the app that created a file in
+    /// iCloud Drive (its `com.apple.macl` grant) move it; Finder may move any of them.
     private static func recycleUsingFinder(_ url: URL) async throws {
-        let recycled: [URL: URL] = try await NSWorkspace.shared.recycle([url])
-        guard !recycled.isEmpty else { throw CocoaError(.fileWriteNoPermission) }
+        try await Task.detached(priority: .userInitiated) {
+            let event = NSAppleEventDescriptor(
+                eventClass: AEEventClass(kAECoreSuite),
+                eventID: AEEventID(kAEDelete),
+                targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder"),
+                returnID: AEReturnID(kAutoGenerateReturnID),
+                transactionID: AETransactionID(kAnyTransactionID)
+            )
+            event.setParam(NSAppleEventDescriptor(fileURL: url), forKeyword: keyDirectObject)
+            var cause: Error?
+            do {
+                let reply = try event.sendEvent(options: [.waitForReply], timeout: 30)
+                if let status = reply.paramDescriptor(forKeyword: keyErrorNumber), status.int32Value != 0 {
+                    cause = NSError(domain: NSOSStatusErrorDomain, code: Int(status.int32Value))
+                }
+            } catch let error as NSError where error.code == Int(errAEEventNotPermitted) {
+                throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [
+                    NSLocalizedDescriptionKey: "Allow Captain’s Log to control Finder in System Settings › Privacy & Security › Automation, then try again.",
+                ])
+            } catch {
+                // The reply can time out after Finder has moved the item.
+                cause = error
+            }
+            // Finder's reply is not proof: the item counts as moved only once the
+            // file system confirms it is gone (an unreadable path is not "gone").
+            var info = stat()
+            if lstat(url.path, &info) != 0, errno == ENOENT { return }
+            var userInfo: [String: Any] = [NSFilePathErrorKey: url.path]
+            userInfo[NSUnderlyingErrorKey] = cause
+            throw CocoaError(.fileWriteNoPermission, userInfo: userInfo)
+        }.value
     }
 
     /// Selects the speech model; a model that is not on disk downloads like any missing model.
