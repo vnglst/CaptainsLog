@@ -14,7 +14,19 @@ public struct CaptainsLogConfig: Codable, Sendable {
     public var automaticUpdates: Bool?
     public var automaticUpdateChecks: Bool?
     public var schemaVersion: Int
-    public var categories: [String]?
+    public var categories: [String]? {
+        didSet {
+            if categoryDescriptions != nil { categoryDescriptions = prunedCategoryDescriptions(categoryDescriptions) }
+        }
+    }
+    public var categoryDescriptions: [String: String]?
+
+    /// Drops details of categories that are no longer configured; nil when none remain.
+    public func prunedCategoryDescriptions(_ descriptions: [String: String]?) -> [String: String]? {
+        let retained = Set(configuredCategories.map(\.rawValue))
+        let kept = (descriptions ?? [:]).filter { retained.contains($0.key) }
+        return kept.isEmpty ? nil : kept
+    }
     public var configuredCategories: [Categorize.Category] {
         let parsed = (categories ?? Categorize.Category.allCases.map(\.rawValue))
             .compactMap { Categorize.Category(name: $0) }
@@ -36,6 +48,7 @@ public struct CaptainsLogConfig: Codable, Sendable {
         dataDir: String? = nil,
         preferredRecordingDeviceUID: String? = nil,
         categories: [String]? = nil,
+        categoryDescriptions: [String: String]? = nil,
         qwenModelId: String? = nil,
         qwenModelFolder: String? = nil
     ) {
@@ -45,6 +58,7 @@ public struct CaptainsLogConfig: Codable, Sendable {
         self.preferredRecordingDeviceUID = preferredRecordingDeviceUID
         self.dataDir = dataDir
         self.categories = categories
+        self.categoryDescriptions = categoryDescriptions
         self.qwenModelId = qwenModelId
         self.qwenModelFolder = qwenModelFolder
     }
@@ -149,7 +163,13 @@ public struct CaptainsLogConfig: Codable, Sendable {
         try data.write(to: url, options: .atomic)
     }
 
+    /// Serializes in-process read–modify–write cycles so concurrent writers
+    /// (Settings, model downloads) cannot overwrite each other's fields.
+    private static let updateLock = NSLock()
+
     public static func update(_ mutator: (inout CaptainsLogConfig) -> Void) throws {
+        updateLock.lock()
+        defer { updateLock.unlock() }
         var config = load()
         mutator(&config)
         try config.save()

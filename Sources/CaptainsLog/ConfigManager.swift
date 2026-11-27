@@ -25,9 +25,23 @@ public final class ConfigManager {
     }
     public var categories: [String] {
         didSet {
+            let retained = Set(categories)
+            categoryDescriptions = categoryDescriptions.filter { retained.contains($0.key) }
             // Category changes must be visible to processing started immediately afterwards.
             do { try CaptainsLogConfig.update { $0.categories = categories } }
             catch { logWarning("Failed to save categories: \(error.localizedDescription)") }
+        }
+    }
+    public var categoryDescriptions: [String: String] {
+        didSet {
+            guard categoryDescriptions != oldValue else { return }
+            // Only categories edited here are written; others keep what is on disk.
+            for key in Set(categoryDescriptions.keys).union(oldValue.keys)
+            where categoryDescriptions[key] != oldValue[key] {
+                pendingDescriptionKeys.insert(key)
+            }
+            categoryDescriptionsSaveTask?.cancel()
+            categoryDescriptionsSaveTask = Self.debounced { [weak self] in self?.flushCategoryDescriptionsSave() }
         }
     }
     // Only changed fields are saved: views echo reloaded values back, and a reload
@@ -48,6 +62,8 @@ public final class ConfigManager {
         )
     }
 
+    private var categoryDescriptionsSaveTask: Task<Void, Never>?
+    private var pendingDescriptionKeys: Set<String> = []
     private var configSaveTask: Task<Void, Never>?
     private var contextSaveTask: Task<Void, Never>?
     private var contextFilesLoaded: Bool
@@ -76,7 +92,9 @@ public final class ConfigManager {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
             dataDir = "\(home)/Documents/CaptainsLog"
         }
-        categories = cfg.configuredCategories.map(\.rawValue)
+        let configuredCategories = cfg.configuredCategories.map(\.rawValue)
+        categories = configuredCategories
+        categoryDescriptions = cfg.prunedCategoryDescriptions(cfg.categoryDescriptions) ?? [:]
         let personal = loadContextFiles ? (cfg.readPersonalInfo() ?? "") : ""
         let pairs = loadContextFiles ? Self.loadSpellingPairs(cfg) : ""
         personalContext = personal
@@ -100,6 +118,7 @@ public final class ConfigManager {
     /// Writes debounced edits now; termination calls this so the last keystrokes survive quitting.
     public func flushPendingSaves() {
         flushConfigSave()
+        flushCategoryDescriptionsSave()
         flushContextSave()
     }
 
@@ -130,6 +149,25 @@ public final class ConfigManager {
             }
         } catch {
             logWarning("Failed to save config: \(error.localizedDescription)")
+        }
+    }
+
+    private func flushCategoryDescriptionsSave() {
+        guard let task = categoryDescriptionsSaveTask else { return }
+        task.cancel()
+        categoryDescriptionsSaveTask = nil
+        let keys = pendingDescriptionKeys
+        pendingDescriptionKeys = []
+        do {
+            try CaptainsLogConfig.update { cfg in
+                var descriptions = cfg.categoryDescriptions ?? [:]
+                for raw in keys {
+                    descriptions[raw] = categoryDescriptions[raw].flatMap { Categorize.descriptionOverride($0, for: raw) }
+                }
+                cfg.categoryDescriptions = cfg.prunedCategoryDescriptions(descriptions)
+            }
+        } catch {
+            logWarning("Failed to save category details: \(error.localizedDescription)")
         }
     }
 

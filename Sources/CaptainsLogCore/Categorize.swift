@@ -4,6 +4,7 @@ public enum Categorize {
     public static let defaultPromptPath = "Resources/prompts/categorize.md"
     public static let defaultMaxTokens = 64
     public static let defaultTemperature: Float = 0.1
+    public static let descriptionLimit = 300
 
     public struct Category: RawRepresentable, Codable, CaseIterable, Hashable, Sendable {
         public let rawValue: String
@@ -118,7 +119,7 @@ public enum Categorize {
                 path: promptPath,
                 replacements: [
                     "{SPLIT_SPEAKER_CONTEXT_SECTION}": Cleanup.speakerContextSection(config.readPersonalInfo()),
-                    "{CATEGORIES}": categoryInstructions(config.configuredCategories),
+                    "{CATEGORIES}": categoryInstructions(config.configuredCategories, descriptions: config.categoryDescriptions),
                     "{CATEGORY_EXAMPLE}": config.configuredCategories.first!.rawValue,
                 ]
             ),
@@ -126,13 +127,35 @@ public enum Categorize {
         )
     }
 
-    static func categoryInstructions(_ categories: [Category]) -> String {
-        let descriptions: [Category: String] = [
-            .personal: "family, friends, health, home, hobbies, travel, private reflection, and non-work life.",
-            .professional: "paid work, colleagues, management, teams, companies, career, planning, meetings, delivery, and work-adjacent professional development.",
-            .sideProject: "independent projects, experiments, learning projects, open-source work, apps, tools, writing, or creative/technical projects outside paid work.",
-        ]
-        return categories.map { "- \($0.rawValue): \(descriptions[$0] ?? $0.displayName)" }.joined(separator: "\n")
+    public static func defaultDescription(for rawValue: String) -> String? {
+        switch rawValue {
+        case Category.personal.rawValue:
+            return "family, friends, health, home, hobbies, travel, private reflection, and non-work life."
+        case Category.professional.rawValue:
+            return "paid work, colleagues, management, teams, companies, career, planning, meetings, delivery, and work-adjacent professional development."
+        case Category.sideProject.rawValue:
+            return "independent projects, experiments, learning projects, open-source work, apps, tools, writing, or creative/technical projects outside paid work."
+        default:
+            return nil
+        }
+    }
+
+    public static func descriptionOverride(_ text: String, for rawValue: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limited = String(trimmed.prefix(descriptionLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !limited.isEmpty, limited != defaultDescription(for: rawValue) else { return nil }
+        return limited
+    }
+
+    /// What the model is told about a category: the user's details, else the built-in text.
+    public static func effectiveDescription(for rawValue: String, in descriptions: [String: String]?) -> String? {
+        descriptions?[rawValue].flatMap { descriptionOverride($0, for: rawValue) } ?? defaultDescription(for: rawValue)
+    }
+
+    static func categoryInstructions(_ categories: [Category], descriptions: [String: String]?) -> String {
+        categories.map { category in
+            "- \(category.rawValue): \(effectiveDescription(for: category.rawValue, in: descriptions) ?? category.displayName)"
+        }.joined(separator: "\n")
     }
 
     /// Runs the file and manifest part of the categorize CLI command with an injectable inference operation.

@@ -25,21 +25,30 @@ public enum Metadata {
         seed: UInt32? = nil,
         recordResponse: (@Sendable (String) throws -> Void)? = nil
     ) async throws -> Result {
-        guard !config.configuredCategories.isEmpty else { throw Categorize.CategorizeError.noCategories }
-        let prompt = try PromptLoader.load(path: defaultPromptPath, replacements: [
-            "{date}": date, "{recording_time}": recordingTime,
-            "{CATEGORY_RULES}": Categorize.categoryInstructions(config.configuredCategories),
-            "{SPEAKER_CONTEXT}": Cleanup.speakerContextSection(config.readPersonalInfo()),
-        ])
+        let prompt = try renderedPrompt(logText: logText, date: date, recordingTime: recordingTime, config: config)
         let raw = try await LLM.generate(
-            container: container, systemPrompt: prompt,
-            userMessage: Enrich.userMessage(logText: logText),
+            container: container, systemPrompt: prompt.systemPrompt, userMessage: prompt.userMessage,
             maxTokens: Enrich.defaultMaxTokens, temperature: Enrich.defaultTemperature,
             preventRepetition: true, seed: seed,
             grammar: try grammar(date: date, categories: config.configuredCategories)
         )
         try recordResponse?(raw)
         return try parse(raw, date: date, recordingTime: recordingTime, categories: config.configuredCategories)
+    }
+
+    static func renderedPrompt(
+        logText: String, date: String, recordingTime: String, config: CaptainsLogConfig
+    ) throws -> RenderedPrompt {
+        let categories = config.configuredCategories
+        guard !categories.isEmpty else { throw Categorize.CategorizeError.noCategories }
+        return RenderedPrompt(
+            systemPrompt: try PromptLoader.load(path: defaultPromptPath, replacements: [
+                "{date}": date, "{recording_time}": recordingTime,
+                "{CATEGORY_RULES}": Categorize.categoryInstructions(categories, descriptions: config.categoryDescriptions),
+                "{SPEAKER_CONTEXT}": Cleanup.speakerContextSection(config.readPersonalInfo()),
+            ]),
+            userMessage: Enrich.userMessage(logText: logText)
+        )
     }
 
     /// GBNF constrains the complete YAML schema, envelope and configured identifiers.

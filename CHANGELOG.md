@@ -12,6 +12,7 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Add category details to Context to help CaptainsLog categorize future logs.
 - Transcribe with Voxtral instead of Whisper (ADR-031): it detects the language automatically and uses the corrected words from the spelling list, which makes names and Dutch transcripts more accurate. Macs with 32 GB use Voxtral Small (15 GB download); 16 GB Macs use Voxtral Mini (6 GB). Settings → Models switches between them and can move the unused model to the Trash. Whisper, WhisperKit and transcription during recording are removed; transcription starts after recording.
 - Build MLX without Xcode by supplying Apple's verified, precompiled MLX GPU library (ADR-032).
 - Fix app state bugs: Restart app now works after an update installs; opening Context settings no longer overwrites unreadable context files; context edits are saved when quitting or switching folders; the log being recorded can no longer be processed or trashed early; a failed run no longer shows "Done"; a failed Trash move no longer hides later status; switching speech models during a download downloads the new model; a slow startup load no longer replaces a newer Logs list; and `~` data folders from `config.json` or `cl config set` resolve to absolute paths.

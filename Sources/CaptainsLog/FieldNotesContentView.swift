@@ -1348,7 +1348,7 @@ private struct FieldNotesContextView: View {
                 }
 
                 section("Categories") {
-                    FieldNotesCategoriesEditor()
+                    FieldNotesCategoriesEditor(showsDetails: true)
                 }
             }
             .frame(maxWidth: 760, alignment: .leading)

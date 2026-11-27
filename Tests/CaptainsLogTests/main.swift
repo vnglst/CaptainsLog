@@ -4630,6 +4630,52 @@ func runTests() async {
         try expect(CaptainsLogConfig.load().configuredCategories.isEmpty)
     }
 
+    test("ConfigManager: category details flush, survive reordering, and disappear on removal") {
+        let previous = CaptainsLogConfig.load()
+        defer { try? previous.save() }
+        var config = previous
+        config.categories = ["personal", "tamarian"]
+        config.categoryDescriptions = nil
+        try config.save()
+
+        let manager = ConfigManager(loadContextFiles: false)
+        let details = "Darmok encounter and Tamarian language analysis."
+        manager.categoryDescriptions = ["tamarian": details, "personal": "Off-duty logs from the Enterprise."]
+        try expect(CaptainsLogConfig.load().categoryDescriptions == nil, "Details are debounced")
+        manager.flushPendingSaves()
+        try expect(ConfigManager(loadContextFiles: false).categoryDescriptions == manager.categoryDescriptions)
+
+        manager.categories = ["tamarian", "personal"]
+        try expect(CaptainsLogConfig.load().categoryDescriptions?["tamarian"] == details)
+        manager.categoryDescriptions["personal"] = Categorize.defaultDescription(for: "personal")
+        manager.flushPendingSaves()
+        try expect(CaptainsLogConfig.load().categoryDescriptions == ["tamarian": details])
+
+        manager.categoryDescriptions["tamarian"] = "Engineering notes from El-Adrel IV."
+        manager.categories.removeAll { $0 == "tamarian" }
+        try expect(manager.categoryDescriptions["tamarian"] == nil)
+        try expect(CaptainsLogConfig.load().categoryDescriptions == nil, "Removal persists immediately")
+        manager.categories.append("tamarian")
+        manager.flushPendingSaves()
+        try expect(CaptainsLogConfig.load().categoryDescriptions == nil, "A pending edit cannot restore removed details")
+    }
+
+    test("ConfigManager: saving one category's details keeps other categories' details from disk") {
+        let previous = CaptainsLogConfig.load()
+        defer { try? previous.save() }
+        var config = previous
+        config.categories = ["tamarian", "engineering"]
+        config.categoryDescriptions = ["tamarian": "Darmok encounter.", "engineering": "Warp core maintenance."]
+        try config.save()
+
+        let manager = ConfigManager(loadContextFiles: false)
+        // Another writer (e.g. `cl config set`) drops one category's details while Settings is open.
+        try CaptainsLogConfig.update { $0.categoryDescriptions?["engineering"] = nil }
+        manager.categoryDescriptions["tamarian"] = "Tamarian language analysis."
+        manager.flushPendingSaves()
+        try expect(CaptainsLogConfig.load().categoryDescriptions == ["tamarian": "Tamarian language analysis."])
+    }
+
     test("ConfigManager: initial dataDir uses configured path or the documented default") {
         let priorConfig = CaptainsLogConfig.load()
         defer { try? priorConfig.save() }
@@ -5477,6 +5523,77 @@ func runTests() async {
             _ = try Categorize.renderedPrompt(logText: "fixture", config: CaptainsLogConfig(categories: []))
             try expect(false, "An empty category configuration must ask the user to add a category")
         } catch let error as Categorize.CategorizeError { try expect(error == .noCategories) }
+    }
+
+    test("Categories: both prompts render custom details, built-in defaults, and display names") {
+        let personal = "family, friends, health, home, hobbies, travel, private reflection, and non-work life."
+        let professional = "paid work, colleagues, management, teams, companies, career, planning, meetings, delivery, and work-adjacent professional development."
+        let details = "Darmok encounter.\nTamarian language analysis."
+        let config = CaptainsLogConfig(
+            dataDir: CaptainsLogConfig.load().dataDir,
+            categories: ["tamarian", "personal", "professional", "starfleet"],
+            categoryDescriptions: [
+                "tamarian": "  \n\(details)\n",
+                "personal": " \n ",
+                "professional": "\(professional) ",
+                "starfleet": "",
+            ]
+        )
+        let log = "I reviewed the Enterprise sensor logs from El-Adrel IV."
+        let category = try Categorize.renderedPrompt(logText: log, config: config)
+        let metadata = try Metadata.renderedPrompt(
+            logText: log, date: "2368-10-28", recordingTime: "08:30", config: config
+        )
+        for prompt in [category, metadata] {
+            try expect(prompt.systemPrompt.contains("- tamarian: \(details)\n"))
+            try expect(prompt.systemPrompt.contains("- personal: \(personal)"))
+            try expect(prompt.systemPrompt.contains("- professional: \(professional)"))
+            try expect(prompt.systemPrompt.contains("- starfleet: Starfleet"))
+            try expect(!prompt.systemPrompt.contains("- tamarian: Tamarian"))
+        }
+    }
+
+    test("Categories: both prompts limit hand-edited details to 300 characters") {
+        let details = String(repeating: "🖖🏽", count: 300)
+        let config = CaptainsLogConfig(
+            dataDir: CaptainsLogConfig.load().dataDir,
+            categories: ["tamarian"],
+            categoryDescriptions: ["tamarian": "\n \(details) Darmok."]
+        )
+        let log = "I reviewed the Enterprise sensor logs from El-Adrel IV."
+        let category = try Categorize.renderedPrompt(logText: log, config: config)
+        let metadata = try Metadata.renderedPrompt(
+            logText: log, date: "2368-10-28", recordingTime: "08:30", config: config
+        )
+        for prompt in [category, metadata] {
+            try expect(prompt.systemPrompt.contains("- tamarian: \(details)\n"))
+            try expect(!prompt.systemPrompt.contains("Darmok."))
+        }
+    }
+
+    test("Categories: placeholder-like details stay literal in both prompts") {
+        try expect(PromptLoader.render("{A} {B}", replacements: ["{A}": "{B}", "{B}": "x"]) == "{B} x")
+        let details = "Mentions {SPEAKER_CONTEXT} and {SPLIT_SPEAKER_CONTEXT_SECTION}."
+        let config = CaptainsLogConfig(
+            dataDir: CaptainsLogConfig.load().dataDir,
+            categories: ["tamarian"],
+            categoryDescriptions: ["tamarian": details]
+        )
+        let log = "I reviewed the Enterprise sensor logs from El-Adrel IV."
+        let category = try Categorize.renderedPrompt(logText: log, config: config)
+        let metadata = try Metadata.renderedPrompt(
+            logText: log, date: "2368-10-28", recordingTime: "08:30", config: config
+        )
+        for prompt in [category, metadata] {
+            try expect(prompt.systemPrompt.contains("- tamarian: \(details)"))
+        }
+    }
+
+    test("Categories: older config JSON decodes without category descriptions") {
+        let json = #"{"schemaVersion":1,"categories":["personal","tamarian"]}"#
+        let config = try JSONDecoder().decode(CaptainsLogConfig.self, from: Data(json.utf8))
+        try expect(config.categories == ["personal", "tamarian"])
+        try expect(config.categoryDescriptions == nil)
     }
 
     test("Categorize: parses a single XML category") {
