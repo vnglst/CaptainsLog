@@ -305,20 +305,21 @@ public final class AppState {
         !isRecording && lifecycle.canQueue(stem: stem)
     }
 
-    func reprocessEntry(stem: String) {
+    /// Reruns `from` and every later stage; outputs of earlier stages are kept.
+    func reprocessEntry(stem: String, from: Pipeline.Stage = .transcribing) {
         guard canReprocessEntry(stem: stem) else { return }
         let directory = dataDir
         // Preserve paths whose identifying metadata is about to be deleted.
-        let resultPaths = Pipeline.processingResultPaths(stem: stem, dataDir: directory)
+        let resultPaths = Pipeline.processingResultPaths(stem: stem, dataDir: directory, from: from)
         let ready = models.modelsReady
         let accepted = processing.reprocessEntry(
-            stem: stem, dataDir: directory, modelsReady: ready,
+            stem: stem, dataDir: directory, fromStage: from, modelsReady: ready,
             prepare: { [weak self] in
                 defer {
                     self?.search.invalidateIndex(dataDir: directory)
                     self?.refreshEntries()
                 }
-                try Pipeline.prepareReprocessing(stem: stem, dataDir: directory)
+                try Pipeline.prepareReprocessing(stem: stem, dataDir: directory, from: from)
                 for path in resultPaths where FileManager.default.fileExists(atPath: path) {
                     try FileManager.default.removeItem(atPath: path)
                 }

@@ -7,6 +7,16 @@ func stageProgressSuffix(_ fraction: Double?) -> String {
     return " \(Int((fraction * 100).rounded(.down)))%"
 }
 
+/// Menu and dialog label for a reprocessing start point, named after what is redone.
+func reprocessTitle(_ stage: Pipeline.Stage) -> String {
+    switch stage {
+    case .categorizing: "Category, name and metadata"
+    case .cleaning: "From cleanup (keep transcript)"
+    case .transcribing: "Everything (from audio)"
+    default: "From \(stage.rawValue)"
+    }
+}
+
 enum EntryRowStatus: Equatable {
     case processed
     case failed

@@ -135,7 +135,7 @@ public final class ProcessingCoordinator {
     /// Delete synchronously; only inference waits in the serial queue.
     @discardableResult
     func reprocessEntry(
-        stem: String, dataDir: String, modelsReady: Bool = true,
+        stem: String, dataDir: String, fromStage: Pipeline.Stage = .transcribing, modelsReady: Bool = true,
         prepare: @escaping () throws -> Void,
         onComplete: @escaping () -> Void, onError: @escaping (Error) -> Void
     ) -> Bool {
@@ -160,7 +160,7 @@ public final class ProcessingCoordinator {
             }
         }
         let context = Context(dataDir: dataDir, onProgress: onComplete, onError: onError)
-        enqueue(Request(stem: stem, fromStage: .transcribing, context: modelsReady ? context : nil), reason: "reprocess")
+        enqueue(Request(stem: stem, fromStage: fromStage, context: modelsReady ? context : nil), reason: "reprocess")
         startWorker()
         return true
     }

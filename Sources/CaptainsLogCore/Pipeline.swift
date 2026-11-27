@@ -549,19 +549,26 @@ public enum Pipeline {
         artifactCandidatePaths(stem: stem, slug: slug, dataDir: dataDir, includeAudio: true)
     }
 
+    /// Start points offered for reprocessing one log, cheapest first. Each keeps the
+    /// outputs of earlier stages; later stages always run again because the category
+    /// decides the finished log's folder and the name comes from the same metadata call.
+    public static let reprocessStarts: [Stage] = [.categorizing, .cleaning, .transcribing]
+
     /// Snapshot derived paths before invalidation removes the slug/category metadata.
-    public static func processingResultPaths(stem: String, dataDir: String) -> [String] {
-        artifactCandidatePaths(stem: stem, slug: nil, dataDir: dataDir, includeAudio: false)
+    /// Only outputs of `from` and later stages are included.
+    public static func processingResultPaths(stem: String, dataDir: String, from: Stage = .transcribing) -> [String] {
+        artifactCandidatePaths(stem: stem, slug: nil, dataDir: dataDir, includeAudio: false, from: from)
     }
 
-    /// Clear only this recording's derived artifacts before running the shared pipeline again.
-    public static func prepareReprocessing(stem: String, dataDir: String) throws {
+    /// Clear this recording's outputs from `from` onwards before running the shared pipeline again.
+    /// Earlier outputs (for example the transcript) are kept and reused.
+    public static func prepareReprocessing(stem: String, dataDir: String, from: Stage = .transcribing) throws {
         let root = URL(fileURLWithPath: dataDir)
         guard !sourceAudioURLs(stem: stem, dataDirURL: root).isEmpty else {
             throw CocoaError(.fileNoSuchFile)
         }
         let fm = FileManager.default
-        for path in processingResultPaths(stem: stem, dataDir: dataDir) {
+        for path in processingResultPaths(stem: stem, dataDir: dataDir, from: from) {
             if fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
         }
     }
@@ -570,42 +577,56 @@ public enum Pipeline {
         stem: String,
         slug: String?,
         dataDir: String,
-        includeAudio: Bool
+        includeAudio: Bool,
+        from: Stage = .transcribing
     ) -> [String] {
         let dataDirURL = URL(fileURLWithPath: dataDir)
         let markerURL = canonicalMarkerURL(stem: stem, dataDirURL: dataDirURL)
         let storedSlug = slug.flatMap { isSafeSlug($0) ? $0 : nil }
             ?? readStoredSlug(markerPath: markerURL.path)
-        var candidates: [String] = [
-            dataDirURL.appendingPathComponent(Directory.transcribed.path).appendingPathComponent("\(stem).md").path,
-            dataDirURL.appendingPathComponent(Directory.logs.path).appendingPathComponent("\(stem).md").path,
-            Categorize.manifestURL(stem: stem, dataDirURL: dataDirURL).path,
-            dataDirURL.appendingPathComponent(Directory.category.path).appendingPathComponent("\(stem).log").path,
-            markerURL.path,
-        ]
+        func reruns(_ stage: Stage) -> Bool { stageOrder(from) <= stageOrder(stage) }
+        var candidates: [String] = []
+
+        if reruns(.transcribing) {
+            candidates.append(dataDirURL.appendingPathComponent(Directory.transcribed.path).appendingPathComponent("\(stem).md").path)
+        }
+        if reruns(.cleaning) {
+            candidates.append(dataDirURL.appendingPathComponent(Directory.logs.path).appendingPathComponent("\(stem).md").path)
+        }
+        if reruns(.categorizing) {
+            candidates.append(Categorize.manifestURL(stem: stem, dataDirURL: dataDirURL).path)
+            candidates.append(dataDirURL.appendingPathComponent(Directory.category.path).appendingPathComponent("\(stem).log").path)
+        }
+        if reruns(.naming) {
+            candidates.append(markerURL.path)
+            if let storedSlug {
+                candidates.append(
+                    dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(storedSlug).md").path
+                )
+            }
+        }
+        if reruns(.enriching), let storedSlug {
+            // Slugs are unique across every logs folder (see uniqueSlugStem), so a copy
+            // left in an earlier category's folder belongs to this recording too.
+            let enrichedRoot = dataDirURL.appendingPathComponent(Directory.enriched.path)
+            candidates.append(enrichedRoot.appendingPathComponent("\(storedSlug).md").path)
+            candidates.append(contentsOf: enrichedCategoryFolders(dataDirURL: dataDirURL)
+                .map { $0.appendingPathComponent("\(storedSlug).md").path })
+        }
 
         if includeAudio {
             candidates.append(sourceAudioPath(stem: stem, dataDirURL: dataDirURL))
             candidates.append(contentsOf: sourceAudioURLs(stem: stem, dataDirURL: dataDirURL).map(\.path))
         }
 
-        if let storedSlug {
-            candidates.append(
-                dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(storedSlug).md").path
-            )
-            candidates.append(
-                dataDirURL.appendingPathComponent(Directory.enriched.path).appendingPathComponent("\(storedSlug).md").path
-            )
-        }
-
-        if let manifest = try? Categorize.loadManifest(stem: stem, dataDirURL: dataDirURL), let storedSlug {
-            candidates.append(dataDirURL
-                .appendingPathComponent(Directory.enriched.path)
-                .appendingPathComponent(manifest.category.folderName)
-                .appendingPathComponent("\(storedSlug).md").path)
-        }
-
         return Array(Set(candidates)).sorted()
+    }
+
+    /// Category folders that currently exist under the finished-logs folder.
+    private static func enrichedCategoryFolders(dataDirURL: URL) -> [URL] {
+        let root = dataDirURL.appendingPathComponent(Directory.enriched.path)
+        return ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
     }
 
     /// Given a stem, find the next stage to run based on outputs present on disk.
@@ -975,9 +996,7 @@ public enum Pipeline {
     private static func uniqueSlugStem(_ base: String, ownedBy owned: String?, dataDirURL: URL) -> String {
         let fm = FileManager.default
         let enrichedRoot = dataDirURL.appendingPathComponent(Directory.enriched.path)
-        let categoryFolders = ((try? fm.contentsOfDirectory(
-            at: enrichedRoot, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        let categoryFolders = enrichedCategoryFolders(dataDirURL: dataDirURL)
         func isTaken(_ candidate: String) -> Bool {
             guard candidate != owned else { return false }
             let file = "\(candidate).md"
@@ -1015,25 +1034,12 @@ public enum Pipeline {
 
     /// Removes the category, name and enriched outputs that `stage` will regenerate.
     private static func removeDerivedArtifacts(stem: String, from stage: Stage, dataDirURL: URL) throws {
-        let markerURL = canonicalMarkerURL(stem: stem, dataDirURL: dataDirURL)
-        let slug = readStoredSlug(markerPath: markerURL.path)
-        let manifest = try? Categorize.loadManifest(stem: stem, dataDirURL: dataDirURL)
-        var paths: [URL] = []
-        if let slug, let manifest {
-            paths.append(dataDirURL.appendingPathComponent(Directory.enriched.path)
-                .appendingPathComponent(manifest.category.folderName).appendingPathComponent("\(slug).md"))
-        }
-        if stageOrder(stage) <= stageOrder(.naming) {
-            paths.append(markerURL)
-            if let slug {
-                paths.append(dataDirURL.appendingPathComponent(Directory.rename.path).appendingPathComponent("\(slug).md"))
-            }
-        }
-        if stageOrder(stage) <= stageOrder(.categorizing) {
-            paths.append(Categorize.manifestURL(stem: stem, dataDirURL: dataDirURL))
-        }
-        for url in paths where FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        // The transcript and cleaned log are overwritten by their own stages; only the
+        // metadata outputs that later stages would otherwise reuse are removed.
+        let start = stageOrder(stage) < stageOrder(.categorizing) ? Stage.categorizing : stage
+        let paths = artifactCandidatePaths(stem: stem, slug: nil, dataDir: dataDirURL.path, includeAudio: false, from: start)
+        for path in paths where FileManager.default.fileExists(atPath: path) {
+            try FileManager.default.removeItem(atPath: path)
         }
     }
 

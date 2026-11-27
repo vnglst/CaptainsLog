@@ -728,8 +728,12 @@ private struct FieldNotesEntryRow: View {
                             }
                         }
                         if behavior.canReprocess {
-                            Button("Reprocess") { appState.reprocessEntry(stem: entry.stem) }
-                                .disabled(!appState.canReprocessEntry(stem: entry.stem))
+                            Menu("Reprocess") {
+                                ForEach(Pipeline.reprocessStarts, id: \.self) { stage in
+                                    Button(reprocessTitle(stage)) { appState.reprocessEntry(stem: entry.stem, from: stage) }
+                                }
+                            }
+                            .disabled(!appState.canReprocessEntry(stem: entry.stem))
                         }
                         Divider()
                         Button("Move to Trash", role: .destructive) { deleteTarget = entry }

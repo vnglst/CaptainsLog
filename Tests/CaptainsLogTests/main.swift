@@ -3446,6 +3446,58 @@ func runPipelineOrchestrationCoverageTests() async {
         }
     }
 
+    await testAsync("Reprocess: a later start keeps earlier outputs and removes outdated results") {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ReprocessFrom-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let fixture = URL(fileURLWithPath: fm.currentDirectoryPath)
+            .appendingPathComponent("eval/suites/transcribe/audio/tng-nl01-vrije-dag-enterprise-corrected.m4a")
+        let calls = LockedStringArray()
+        let operations = Pipeline.Operations(
+            transcribe: { _, _ in calls.append("transcribe"); return "Darmok transcript" },
+            cleanup: { _, _ in calls.append("cleanup"); return "cleaned Darmok log" },
+            categorize: { _, _, _ in
+                calls.append("categorize")
+                return calls.snapshot().count <= 5 ? .sideProject : .personal
+            },
+            filename: { _, _ in
+                calls.append("filename")
+                return calls.snapshot().count <= 5 ? "2025-01-14-tamarian-notes.md" : "2025-01-14-el-adrel-notes.md"
+            },
+            enrich: { _, _, _, _ in calls.append("enrich"); return "---\nsummary: fixture\n---\nresult" }
+        )
+        let stem = "tng-nl01-vrije-dag-enterprise-corrected"
+        let first = try await Pipeline.runCommand(audioInput: fixture.path, dataDir: root.path, operations: operations)
+        let transcript = try Data(contentsOf: URL(fileURLWithPath: first.transcriptPath))
+        // A copy left in another category folder by an earlier, interrupted run.
+        let stale = root.appendingPathComponent("logs/professional/2025-01-14-tamarian-notes.md")
+        try fm.createDirectory(at: stale.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("stale".utf8).write(to: stale)
+        let unrelated = root.appendingPathComponent("logs/personal/unrelated.md")
+        try fm.createDirectory(at: unrelated.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("unrelated fixture".utf8).write(to: unrelated)
+
+        try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .categorizing)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .categorizing)
+        try expect(fm.fileExists(atPath: first.transcriptPath) && fm.fileExists(atPath: first.cleanedPath))
+        for path in [first.renamedPath, first.enrichedPath, stale.path] {
+            try expect(!fm.fileExists(atPath: path), "Outdated result remains: \(path)")
+        }
+        try expect(!fm.fileExists(atPath: Categorize.manifestURL(stem: stem, dataDirURL: root).path))
+
+        let second = try await Pipeline.resumeCommand(stem: stem, dataDir: root.path,
+            fromStage: .categorizing, operations: operations)
+        try expect(Array(calls.snapshot().dropFirst(5)) == ["categorize", "filename", "enrich"], "Transcript and cleanup are reused")
+        try expect(second.category == .personal && fm.fileExists(atPath: second.enrichedPath))
+        try expect(try Data(contentsOf: URL(fileURLWithPath: second.transcriptPath)) == transcript)
+        try expect(try Data(contentsOf: unrelated) == Data("unrelated fixture".utf8))
+
+        try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .cleaning)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .cleaning)
+        try expect(fm.fileExists(atPath: second.transcriptPath) && !fm.fileExists(atPath: second.cleanedPath))
+        try expect(!fm.fileExists(atPath: second.enrichedPath) && !fm.fileExists(atPath: second.renamedPath))
+    }
+
     await testAsync("Reprocess: replaces every stage for one recording and preserves other entries and audio") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("Reprocess-\(UUID().uuidString)")
