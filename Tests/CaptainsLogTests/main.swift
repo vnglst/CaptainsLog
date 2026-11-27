@@ -3533,16 +3533,20 @@ func runPipelineOrchestrationCoverageTests() async {
         )
         let stem = "tng-nl01-vrije-dag-enterprise-corrected"
         let result = try await Pipeline.runCommand(audioInput: fixture.path, dataDir: root.path, operations: operations)
-        let orphan = root.appendingPathComponent("logs/professional/2025-01-10-old-orphan.md")
-        try fm.createDirectory(at: orphan.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("orphan".utf8).write(to: orphan)
+        // A file the pipeline cannot trace to a recording, e.g. written by hand.
+        let ownNote = root.appendingPathComponent("logs/professional/away-team-notes.md")
+        try fm.createDirectory(at: ownNote.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("own note".utf8).write(to: ownNote)
 
         try Pipeline.deleteProcessingOutputs(dataDir: root.path, from: .categorizing)
         try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .categorizing)
+        try expect(Pipeline.listEntries(dataDir: root.path).first { $0.stem == stem }?.nextStage == .categorizing,
+                   "The log is listed as pending from categorizing")
         try expect(fm.fileExists(atPath: result.transcriptPath) && fm.fileExists(atPath: result.cleanedPath))
-        for path in [result.renamedPath, result.enrichedPath, orphan.path] {
+        for path in [result.renamedPath, result.enrichedPath] {
             try expect(!fm.fileExists(atPath: path), "Later output remains: \(path)")
         }
+        try expect(try Data(contentsOf: ownNote) == Data("own note".utf8), "Unrecognized files in logs/ are kept")
         try expect(fm.fileExists(atPath: result.audioPath))
 
         try Pipeline.deleteProcessingOutputs(dataDir: root.path, from: .cleaning)

@@ -20,6 +20,7 @@ struct FieldNotesProcessingOutputControls: View {
         .sheet(isPresented: $confirming) {
             DeleteProcessingOutputsDialog(recordingCount: appState.entries.count) { stage in
                 appState.deleteProcessingOutputs(from: stage)
+                    ? nil : (appState.processing.errorMessage ?? "Some outputs could not be deleted.")
             }
         }
     }
@@ -28,9 +29,11 @@ struct FieldNotesProcessingOutputControls: View {
 /// Asks where to start deleting; the least destructive choice is preselected.
 private struct DeleteProcessingOutputsDialog: View {
     let recordingCount: Int
-    let onConfirm: (Pipeline.Stage) -> Void
+    /// Returns an error message on failure; the sheet then stays open and shows it.
+    let onConfirm: (Pipeline.Stage) -> String?
     @Environment(\.dismiss) private var dismiss
     @CLState private var stage: Pipeline.Stage = Pipeline.reprocessStarts[0]
+    @CLState private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: FieldNotes.Spacing.l) {
@@ -51,11 +54,17 @@ private struct DeleteProcessingOutputsDialog: View {
             Text("Logs then wait in Logs until you choose Process pending.")
                 .font(FieldNotes.Typography.body(12))
                 .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+            if let error {
+                Text(error).font(FieldNotes.Typography.body(13)).foregroundStyle(FieldNotes.ColorToken.danger)
+            }
             HStack {
                 Spacer()
                 FieldNotesButton(title: "Cancel", kind: .secondary) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                FieldNotesButton(title: "Delete outputs", kind: .destructive) { onConfirm(stage); dismiss() }
+                FieldNotesButton(title: "Delete outputs", kind: .destructive) {
+                    error = onConfirm(stage)
+                    if error == nil { dismiss() }
+                }
             }
         }
         .padding(FieldNotes.Spacing.xxl)
@@ -65,7 +74,7 @@ private struct DeleteProcessingOutputsDialog: View {
     }
 
     private func summary(_ label: String, _ text: String) -> some View {
-        (Text("\(label): ").fontWeight(.medium) + Text(text))
+        Text("\(Text("\(label):").fontWeight(.medium)) \(text)")
             .font(FieldNotes.Typography.body(13))
             .foregroundStyle(FieldNotes.ColorToken.primaryText)
             .fixedSize(horizontal: false, vertical: true)

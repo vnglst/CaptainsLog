@@ -331,16 +331,23 @@ public final class AppState {
     }
 
     /// Deletes every recording's outputs from `from` onwards; logs then wait for Process pending.
-    func deleteProcessingOutputs(from: Pipeline.Stage = .transcribing) {
-        guard canDeleteProcessingOutputs else { return }
+    /// Returns false when nothing was attempted or a deletion failed; the list and search
+    /// index are refreshed either way, because a failure can leave some outputs removed.
+    @discardableResult
+    func deleteProcessingOutputs(from: Pipeline.Stage = .transcribing) -> Bool {
+        guard canDeleteProcessingOutputs else { return false }
+        defer {
+            loadEntries()
+            search.invalidateIndex(dataDir: dataDir)
+        }
         do {
             try Pipeline.deleteProcessingOutputs(dataDir: dataDir, from: from)
             processing.resetAfterDeletingOutputs()
+            return true
         } catch {
             processing.errorMessage = error.localizedDescription
+            return false
         }
-        loadEntries()
-        search.invalidateIndex(dataDir: dataDir)
     }
 
     public func batchResumePending() {

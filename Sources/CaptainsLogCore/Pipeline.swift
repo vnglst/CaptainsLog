@@ -12,14 +12,14 @@ public enum Pipeline {
         case enriching
         case done
 
-        /// The folder that holds this stage's outputs for every recording. Transcripts
-        /// share `.pipeline` with legacy backups, so a full delete handles them instead.
+        /// The .pipeline folder that holds only this stage's outputs for every recording.
+        /// Transcripts share `.pipeline` with legacy backups, and finished logs share
+        /// logs/ with other files, so those are removed per recording instead.
         public var outputDirectory: Directory? {
             switch self {
             case .cleaning: .logs
             case .categorizing: .category
             case .naming: .rename
-            case .enriching: .enriched
             default: nil
             }
         }
@@ -469,10 +469,8 @@ public enum Pipeline {
         // files cause a fallback to the earliest incomplete step.
         let renameDirURL = dataDirURL.appendingPathComponent(Directory.rename.path)
         let enrichedDirURL = dataDirURL.appendingPathComponent(Directory.enriched.path)
-        let markers = (try? fm.contentsOfDirectory(atPath: renameDirURL.path)) ?? []
-        for marker in markers where marker.hasSuffix(FileExt.slug.path) {
-            let stem = String(marker.dropLast(FileExt.slug.path.count))
-            let markerURL = renameDirURL.appendingPathComponent(marker)
+        for stem in markedStems(dataDirURL: dataDirURL) {
+            let markerURL = canonicalMarkerURL(stem: stem, dataDirURL: dataDirURL)
             guard let slug = readStoredSlug(markerPath: markerURL.path) else { continue }
             claimedStems.insert(stem)
             let nextStage = detectNextStage(stem: stem, dataDir: dataDir)
@@ -545,15 +543,22 @@ public enum Pipeline {
     }
 
     /// Remove every recording's outputs from `stage` onwards, keeping earlier ones so
-    /// processing can resume there. From transcription this removes every intermediate
+    /// processing can resume there. Unrecognized files in logs/ are kept unless deleting
+    /// everything. From transcription this removes every intermediate
     /// and completed log, including orphaned outputs and previous bulk-reprocessing
     /// backups. Source audio and context stay intact.
     public static func deleteProcessingOutputs(dataDir: String, from stage: Stage = .transcribing) throws {
         let root = URL(fileURLWithPath: dataDir, isDirectory: true)
         let fm = FileManager.default
         if stage != .transcribing {
-            // Each later stage owns a whole folder, so orphans of those stages go too.
-            let later: [Stage] = [.cleaning, .categorizing, .naming, .enriching].filter { stageOrder(stage) <= stageOrder($0) }
+            // Finished logs sit beside files people may keep in logs/, so only the ones a
+            // slug marker identifies are removed, before the markers themselves go.
+            for stem in markedStems(dataDirURL: root) {
+                let finished = artifactCandidatePaths(stem: stem, slug: nil, dataDir: dataDir, includeAudio: false, from: .enriching)
+                try removeArtifacts(finished, stem: stem, dataDirURL: root)
+            }
+            // The .pipeline stage folders hold only pipeline outputs; remove them downstream first.
+            let later: [Stage] = [.naming, .categorizing, .cleaning].filter { stageOrder(stage) <= stageOrder($0) }
             for directory in later.compactMap(\.outputDirectory) {
                 let url = root.appendingPathComponent(directory.path, isDirectory: true)
                 if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
@@ -655,6 +660,14 @@ public enum Pipeline {
 
         // Only files are outputs; a directory that happens to share a name is never removed.
         return Array(Set(candidates)).filter(isRegularFile(atPath:)).sorted()
+    }
+
+    /// Recordings that have a slug marker, i.e. a name and possibly a finished log.
+    private static func markedStems(dataDirURL: URL) -> [String] {
+        let renameURL = dataDirURL.appendingPathComponent(Directory.rename.path)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: renameURL.path)) ?? [])
+            .filter { $0.hasSuffix(FileExt.slug.path) }
+            .map { String($0.dropLast(FileExt.slug.path.count)) }
     }
 
     /// Category folders that currently exist under the finished-logs folder.
