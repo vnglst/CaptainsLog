@@ -11,6 +11,18 @@ public enum Pipeline {
         case naming
         case enriching
         case done
+
+        /// The folder that holds this stage's outputs for every recording. Transcripts
+        /// share `.pipeline` with legacy backups, so a full delete handles them instead.
+        public var outputDirectory: Directory? {
+            switch self {
+            case .cleaning: .logs
+            case .categorizing: .category
+            case .naming: .rename
+            case .enriching: .enriched
+            default: nil
+            }
+        }
     }
 
     public enum Directory: String, CaseIterable, Sendable {
@@ -532,11 +544,22 @@ public enum Pipeline {
         }
     }
 
-    /// Remove every intermediate and completed log, including orphaned outputs
-    /// and previous bulk-reprocessing backups. Source audio and context stay intact.
-    public static func deleteProcessingOutputs(dataDir: String) throws {
+    /// Remove every recording's outputs from `stage` onwards, keeping earlier ones so
+    /// processing can resume there. From transcription this removes every intermediate
+    /// and completed log, including orphaned outputs and previous bulk-reprocessing
+    /// backups. Source audio and context stay intact.
+    public static func deleteProcessingOutputs(dataDir: String, from stage: Stage = .transcribing) throws {
         let root = URL(fileURLWithPath: dataDir, isDirectory: true)
         let fm = FileManager.default
+        if stage != .transcribing {
+            // Each later stage owns a whole folder, so orphans of those stages go too.
+            let later: [Stage] = [.cleaning, .categorizing, .naming, .enriching].filter { stageOrder(stage) <= stageOrder($0) }
+            for directory in later.compactMap(\.outputDirectory) {
+                let url = root.appendingPathComponent(directory.path, isDirectory: true)
+                if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+            }
+            return
+        }
         for folder in [".pipeline", Directory.enriched.path] {
             let url = root.appendingPathComponent(folder, isDirectory: true)
             if fm.fileExists(atPath: url.path) {

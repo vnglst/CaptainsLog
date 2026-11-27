@@ -3498,6 +3498,42 @@ func runPipelineOrchestrationCoverageTests() async {
         try expect(!fm.fileExists(atPath: second.enrichedPath) && !fm.fileExists(atPath: second.renamedPath))
     }
 
+    await testAsync("Delete outputs per stage: keeps earlier outputs for every recording and removes later ones") {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeleteFrom-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let fixture = URL(fileURLWithPath: fm.currentDirectoryPath)
+            .appendingPathComponent("eval/suites/transcribe/audio/tng-nl01-vrije-dag-enterprise-corrected.m4a")
+        let operations = Pipeline.Operations(
+            transcribe: { _, _ in "Darmok transcript" },
+            cleanup: { _, _ in "cleaned Darmok log" },
+            categorize: { _, _, _ in .personal },
+            filename: { _, _ in "2025-01-14-tamarian-notes.md" },
+            enrich: { _, _, _, _ in "---\nsummary: fixture\n---\nresult" }
+        )
+        let stem = "tng-nl01-vrije-dag-enterprise-corrected"
+        let result = try await Pipeline.runCommand(audioInput: fixture.path, dataDir: root.path, operations: operations)
+        let orphan = root.appendingPathComponent("logs/professional/2025-01-10-old-orphan.md")
+        try fm.createDirectory(at: orphan.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("orphan".utf8).write(to: orphan)
+
+        try Pipeline.deleteProcessingOutputs(dataDir: root.path, from: .categorizing)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .categorizing)
+        try expect(fm.fileExists(atPath: result.transcriptPath) && fm.fileExists(atPath: result.cleanedPath))
+        for path in [result.renamedPath, result.enrichedPath, orphan.path] {
+            try expect(!fm.fileExists(atPath: path), "Later output remains: \(path)")
+        }
+        try expect(fm.fileExists(atPath: result.audioPath))
+
+        try Pipeline.deleteProcessingOutputs(dataDir: root.path, from: .cleaning)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .cleaning)
+        try expect(fm.fileExists(atPath: result.transcriptPath) && !fm.fileExists(atPath: result.cleanedPath))
+
+        try Pipeline.deleteProcessingOutputs(dataDir: root.path)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .transcribing)
+        try expect(fm.fileExists(atPath: result.audioPath))
+    }
+
     await testAsync("Reprocess: replaces every stage for one recording and preserves other entries and audio") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("Reprocess-\(UUID().uuidString)")

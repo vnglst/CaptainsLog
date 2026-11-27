@@ -52,6 +52,8 @@ make cli ARGS="resume <stem>"
 make cli ARGS="list"
 # Quit the app, then delete generated outputs, keeping audio and settings:
 make cli ARGS="delete-outputs --confirm"
+# Or keep transcripts (and cleaned text) and redo later stages only:
+make cli ARGS="delete-outputs --from metadata --confirm"
 # Process all pending recordings with current settings:
 make cli ARGS="resume"
 make cli ARGS='search "project architecture"'

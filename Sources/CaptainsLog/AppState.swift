@@ -330,10 +330,11 @@ public final class AppState {
         if accepted && !ready { ensureModelsDownloaded() }
     }
 
-    func deleteProcessingOutputs() {
+    /// Deletes every recording's outputs from `from` onwards; logs then wait for Process pending.
+    func deleteProcessingOutputs(from: Pipeline.Stage = .transcribing) {
         guard canDeleteProcessingOutputs else { return }
         do {
-            try Pipeline.deleteProcessingOutputs(dataDir: dataDir)
+            try Pipeline.deleteProcessingOutputs(dataDir: dataDir, from: from)
             processing.resetAfterDeletingOutputs()
         } catch {
             processing.errorMessage = error.localizedDescription

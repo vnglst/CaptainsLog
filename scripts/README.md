@@ -18,7 +18,8 @@ required. `make help` lists available targets.
 
 Use `make cli ARGS="delete-outputs --confirm"` with the app quit to delete all
 intermediate results, finished logs and legacy backups while retaining audio and
-settings. This does not start processing; `make cli ARGS="resume"` processes
+settings. Add `--from cleanup` or `--from metadata` to keep transcripts (and
+cleaned text) and delete only later results. This does not start processing; `make cli ARGS="resume"` processes
 pending recordings afterwards. Checks must use isolated config/data and eval fixtures.
 
 Use `ARGS="--combined-metadata"` to evaluate category, filename and enrichment fixtures through experimental combined metadata generation, validating the complete metadata schema for every combined response and retaining raw/parsed responses in the semantic review bundles. Combined metadata fixtures default to seed42 while preserving explicit case seeds; standalone stages and production keep their existing defaults.

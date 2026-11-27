@@ -17,6 +17,15 @@ func reprocessTitle(_ stage: Pipeline.Stage) -> String {
     }
 }
 
+/// What deleting outputs from a start point keeps and removes, for confirmations.
+func reprocessSummary(_ stage: Pipeline.Stage) -> (kept: String, deleted: String) {
+    switch stage {
+    case .categorizing: ("original audio, transcripts and cleaned text", "categories, names and finished logs")
+    case .cleaning: ("original audio and transcripts", "cleaned text, categories, names and finished logs")
+    default: ("original audio and settings", "transcripts, cleaned text, finished logs and previous reprocessing backups")
+    }
+}
+
 enum EntryRowStatus: Equatable {
     case processed
     case failed

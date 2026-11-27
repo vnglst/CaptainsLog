@@ -407,20 +407,34 @@ struct ActivityCommand: ParsableCommand {
 struct DeleteOutputsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete-outputs",
-        abstract: "Delete all processing outputs and legacy backups, keeping source audio and settings."
+        abstract: "Delete processing outputs from a stage onwards, keeping source audio and settings."
     )
     @Option(name: .long, help: "Data directory. Quit the app before deleting outputs.")
     var dataDir: String?
+    @Option(name: .long, help: "First stage whose outputs are deleted; earlier outputs are kept. metadata = category, name and metadata.")
+    var from: DeleteFrom = .transcription
     @Flag(help: "Confirm permanent deletion of intermediate results, finished logs and legacy backups.")
     var confirm = false
+
+    enum DeleteFrom: String, ExpressibleByArgument, CaseIterable {
+        case transcription, cleanup, metadata
+        var stage: Pipeline.Stage {
+            switch self {
+            case .transcription: .transcribing
+            case .cleanup: .cleaning
+            case .metadata: .categorizing
+            }
+        }
+    }
+
     func validate() throws {
         guard confirm else {
-            throw ValidationError("This permanently deletes all processing outputs. Pass --confirm to delete them. Source audio and settings are kept.")
+            throw ValidationError("This permanently deletes processing outputs. Pass --confirm to delete them. Source audio and settings are kept.")
         }
     }
     func run() throws {
-        try Pipeline.deleteProcessingOutputs(dataDir: resolveDataDir(dataDir))
-        print("Deleted processing outputs. Source audio and settings kept. Use resume to process pending recordings.")
+        try Pipeline.deleteProcessingOutputs(dataDir: resolveDataDir(dataDir), from: from.stage)
+        print("Deleted outputs from \(from.rawValue) onwards; audio, settings and earlier outputs kept. Use resume to reprocess.")
     }
 }
 
