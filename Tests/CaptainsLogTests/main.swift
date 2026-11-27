@@ -3476,8 +3476,13 @@ func runPipelineOrchestrationCoverageTests() async {
         let unrelated = root.appendingPathComponent("logs/personal/unrelated.md")
         try fm.createDirectory(at: unrelated.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("unrelated fixture".utf8).write(to: unrelated)
+        // A directory that happens to carry the slug's name is not an output.
+        let lookalike = root.appendingPathComponent("logs/research/2025-01-14-tamarian-notes.md/keep.txt")
+        try fm.createDirectory(at: lookalike.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: lookalike)
 
         try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .categorizing)
+        try expect(fm.fileExists(atPath: lookalike.path), "A same-named directory must survive")
         try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .categorizing)
         try expect(fm.fileExists(atPath: first.transcriptPath) && fm.fileExists(atPath: first.cleanedPath))
         for path in [first.renamedPath, first.enrichedPath, stale.path] {
@@ -3492,10 +3497,25 @@ func runPipelineOrchestrationCoverageTests() async {
         try expect(try Data(contentsOf: URL(fileURLWithPath: second.transcriptPath)) == transcript)
         try expect(try Data(contentsOf: unrelated) == Data("unrelated fixture".utf8))
 
+        // Later starts need the text inputs, not the source audio.
+        try fm.removeItem(atPath: second.audioPath)
+        try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .categorizing)
+        try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .categorizing)
+        let third = try await Pipeline.resumeCommand(stem: stem, dataDir: root.path,
+            fromStage: .categorizing, operations: operations)
+
+        // A missing input rejects the start before anything is deleted.
+        try fm.removeItem(atPath: third.cleanedPath)
+        do {
+            try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .categorizing)
+            try expect(false, "Missing cleaned text must reject a metadata-only reprocess")
+        } catch is CocoaError { }
+        try expect(fm.fileExists(atPath: third.enrichedPath))
+
         try Pipeline.prepareReprocessing(stem: stem, dataDir: root.path, from: .cleaning)
         try expect(Pipeline.detectNextStage(stem: stem, dataDir: root.path) == .cleaning)
-        try expect(fm.fileExists(atPath: second.transcriptPath) && !fm.fileExists(atPath: second.cleanedPath))
-        try expect(!fm.fileExists(atPath: second.enrichedPath) && !fm.fileExists(atPath: second.renamedPath))
+        try expect(fm.fileExists(atPath: third.transcriptPath))
+        try expect(!fm.fileExists(atPath: third.enrichedPath) && !fm.fileExists(atPath: third.renamedPath))
     }
 
     await testAsync("Delete outputs per stage: keeps earlier outputs for every recording and removes later ones") {

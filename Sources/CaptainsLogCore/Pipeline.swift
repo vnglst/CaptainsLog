@@ -585,14 +585,25 @@ public enum Pipeline {
 
     /// Clear this recording's outputs from `from` onwards before running the shared pipeline again.
     /// Earlier outputs (for example the transcript) are kept and reused.
+    /// Nothing is deleted unless the inputs of the start stage exist, so a later start
+    /// never silently falls back to transcription after removing the current result.
     public static func prepareReprocessing(stem: String, dataDir: String, from: Stage = .transcribing) throws {
         let root = URL(fileURLWithPath: dataDir)
-        guard !sourceAudioURLs(stem: stem, dataDirURL: root).isEmpty else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        let fm = FileManager.default
-        for path in processingResultPaths(stem: stem, dataDir: dataDir, from: from) {
-            if fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
+        let inputsPresent = stageOrder(from) <= stageOrder(.transcribing)
+            ? !sourceAudioURLs(stem: stem, dataDirURL: root).isEmpty
+            : stageOrder(detectNextStage(stem: stem, dataDir: dataDir)) >= stageOrder(from)
+        guard inputsPresent else { throw CocoaError(.fileNoSuchFile) }
+        try removeArtifacts(processingResultPaths(stem: stem, dataDir: dataDir, from: from), stem: stem, dataDirURL: root)
+    }
+
+    /// Removes outputs, leaving the slug marker and category manifest for last: they are
+    /// the only record of where the finished log lives, so a failed removal can be retried.
+    private static func removeArtifacts(_ paths: [String], stem: String, dataDirURL: URL) throws {
+        let index: Set = [canonicalMarkerURL(stem: stem, dataDirURL: dataDirURL).path,
+                          Categorize.manifestURL(stem: stem, dataDirURL: dataDirURL).path]
+        let ordered = paths.filter { !index.contains($0) } + paths.filter(index.contains)
+        for path in ordered where isRegularFile(atPath: path) {
+            try FileManager.default.removeItem(atPath: path)
         }
     }
 
@@ -642,7 +653,8 @@ public enum Pipeline {
             candidates.append(contentsOf: sourceAudioURLs(stem: stem, dataDirURL: dataDirURL).map(\.path))
         }
 
-        return Array(Set(candidates)).sorted()
+        // Only files are outputs; a directory that happens to share a name is never removed.
+        return Array(Set(candidates)).filter(isRegularFile(atPath:)).sorted()
     }
 
     /// Category folders that currently exist under the finished-logs folder.
@@ -1059,11 +1071,12 @@ public enum Pipeline {
     private static func removeDerivedArtifacts(stem: String, from stage: Stage, dataDirURL: URL) throws {
         // The transcript and cleaned log are overwritten by their own stages; only the
         // metadata outputs that later stages would otherwise reuse are removed.
+        // The category trace stays append-only so a failed retry can still be diagnosed.
         let start = stageOrder(stage) < stageOrder(.categorizing) ? Stage.categorizing : stage
+        let trace = dataDirURL.appendingPathComponent(Directory.category.path).appendingPathComponent("\(stem).log").path
         let paths = artifactCandidatePaths(stem: stem, slug: nil, dataDir: dataDirURL.path, includeAudio: false, from: start)
-        for path in paths where FileManager.default.fileExists(atPath: path) {
-            try FileManager.default.removeItem(atPath: path)
-        }
+            .filter { $0 != trace }
+        try removeArtifacts(paths, stem: stem, dataDirURL: dataDirURL)
     }
 
     private static func stageOrder(_ s: Stage) -> Int {
