@@ -83,7 +83,7 @@ public struct FieldNotesContentView: View {
         .preferredColorScheme(.dark)
         .sheet(item: $deleteTarget) { target in
             FieldNotesDeleteDialog(entry: target) {
-                appState.deleteEntry(stem: target.stem, slug: target.slug)
+                Task { await appState.deleteEntry(stem: target.stem, slug: target.slug) }
             }
         }
         .task {
@@ -1237,7 +1237,7 @@ private struct FieldNotesRecordDock: View {
             .accessibilityLabel(behavior.primaryAction == .stop ? "Stop recording" : "Start recording")
             .accessibilityHint(behavior.primaryAction == .stop ? "Saves this note and begins processing it." : "Starts a new voice note.")
             .disabled(appState.lifecycle.recording == .finishing ||
-                (!appState.isRecording && !appState.lifecycle.canStartRecording))
+                (!appState.isRecording && !appState.canStartRecording))
 
             if let pauseAction = behavior.pauseAction {
                 Button {

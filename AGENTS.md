@@ -81,7 +81,7 @@ backlog task edit TASK-1 --status "Complete"  # After your review
 - When parallel agents are authorized, give each a bounded outcome and request only its commit, changed files, checks, evidence paths and blockers. Designate one owner for builds and native inference. Keep independent worktree build directories; do not symlink or concurrently mutate SwiftPM scratch paths. Reuse a working build configuration within its checkout rather than repeatedly resolving or cleaning dependencies.
 - Keep one compact execution checkpoint under ignored `tmp/`: revision/dirty state, commands and build configuration, active jobs, completed checks, evidence paths and next action. Resume from it after interruptions; verify relevant inputs before reusing evidence. Keep observations in the evidence files instead of repeatedly copying them into chat.
 - Check UI access before starting a recording run. If the Mac is locked or access is denied, report the blocker once and continue independent work; retry after access changes. After an unexpected UI action, refresh state and exclude invalid runs before continuing.
-- Distinguish built, tested, recorded and installed in completion reports. A successful package build does not establish that `/Applications/CaptainsLog.app` was replaced; verify the installed bundle against the tested artifact when installation is requested.
+- Integrate all intended changes into `main` before deploying to `/Applications/CaptainsLog.app`. Package from the committed `main` revision and verify the installed bundle against that artifact. Distinguish built, tested, recorded and installed in completion reports.
 
 ## Privacy
 

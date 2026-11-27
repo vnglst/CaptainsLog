@@ -39,7 +39,7 @@ public struct CaptainsLogMenuBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(appState.lifecycle.recording == .finishing || (!appState.isRecording &&
-                (appState.needsFirstRun || !appState.lifecycle.canStartRecording)))
+                (appState.needsFirstRun || !appState.canStartRecording)))
 
             VStack(alignment: .leading, spacing: FieldNotes.Spacing.xs) {
                 if appState.isRecording {

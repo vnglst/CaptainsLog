@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CaptainsLogCore
 import Foundation
@@ -29,6 +30,8 @@ public final class AppState {
     public let directoryWatcher: DirectoryWatcher
     public let search: SearchManager
     private let moveToTrash: (URL) throws -> Void
+    private let recycleInFinder: (URL) async throws -> Void
+    private var deletingStem: String?
     private var entryLoadGeneration = 0
     private let entryLoader: @Sendable (String) -> [LogEntry]
     public var lifecycle: AppLifecycle { processing.lifecycle }
@@ -61,7 +64,7 @@ public final class AppState {
     }
 
     var pendingEntries: [LogEntry] {
-        entries.filter { $0.stage != .done && $0.stem != recording.activeStem }
+        entries.filter { $0.stage != .done && $0.stem != recording.activeStem && $0.stem != deletingStem }
     }
 
     /// The pipeline owns the entry, or its audio file is still being recorded.
@@ -141,6 +144,7 @@ public final class AppState {
         models = ModelManager()
         search = SearchManager()
         moveToTrash = { url in try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+        recycleInFinder = Self.recycleUsingFinder
         entryLoader = AppState.defaultEntryLoader
         // Initialize with placeholder closure - will be configured after init
         directoryWatcher = DirectoryWatcher(onReload: { })
@@ -161,6 +165,7 @@ public final class AppState {
         moveToTrash: @escaping (URL) throws -> Void = {
             try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
         },
+        recycleInFinder: @escaping (URL) async throws -> Void = AppState.recycleUsingFinder,
         entryLoader: @escaping @Sendable (String) -> [LogEntry] = AppState.defaultEntryLoader
     ) {
         self.updates = updates
@@ -171,6 +176,7 @@ public final class AppState {
         self.search = search
         self.directoryWatcher = directoryWatcher
         self.moveToTrash = moveToTrash
+        self.recycleInFinder = recycleInFinder
         self.entryLoader = entryLoader
         needsFirstRunDisplay = config.needsFirstRun
         configureLifecycle()
@@ -209,7 +215,7 @@ public final class AppState {
         config.pickQwenModelFolder()
     }
 
-    var canChangeDataDirectory: Bool { lifecycle.canChangeDataDirectory }
+    var canChangeDataDirectory: Bool { deletingStem == nil && lifecycle.canChangeDataDirectory }
 
     func pickDataDirectory() {
         guard canChangeDataDirectory else { return }
@@ -223,8 +229,10 @@ public final class AppState {
         recording.refreshDevices()
     }
 
+    var canStartRecording: Bool { deletingStem == nil && lifecycle.canStartRecording }
+
     func startRecording() {
-        guard lifecycle.canStartRecording else { return }
+        guard canStartRecording else { return }
         recording.startRecording(
             dataDir: config.dataDir,
             onComplete: { [weak self] stem in
@@ -281,7 +289,7 @@ public final class AppState {
     }
 
     func resumeProcessing(stem: String, fromStage: Pipeline.Stage? = nil) {
-        guard lifecycle.canStartWork, stem != recording.activeStem else { return }
+        guard lifecycle.canStartWork, stem != recording.activeStem, stem != deletingStem else { return }
         processing.resumeEntry(
             stem: stem,
             fromStage: fromStage,
@@ -298,11 +306,11 @@ public final class AppState {
     }
 
     var canDeleteProcessingOutputs: Bool {
-        lifecycle.canChangeDataDirectory && lifecycle.canStartWork
+        canChangeDataDirectory && lifecycle.canStartWork
     }
 
     func canReprocessEntry(stem: String) -> Bool {
-        !isRecording && lifecycle.canQueue(stem: stem)
+        !isRecording && stem != deletingStem && lifecycle.canQueue(stem: stem)
     }
 
     /// Reruns `from` and every later stage; outputs of earlier stages are kept.
@@ -365,11 +373,13 @@ public final class AppState {
         if !modelsReady { ensureModelsDownloaded() }
     }
 
-    func canDeleteEntry(stem: String) -> Bool { !isEntryBusy(stem: stem) }
+    func canDeleteEntry(stem: String) -> Bool { deletingStem == nil && !isEntryBusy(stem: stem) }
 
-    public func deleteEntry(stem: String, slug: String?) {
+    public func deleteEntry(stem: String, slug: String?) async {
         guard canDeleteEntry(stem: stem) else { return }
+        deletingStem = stem
         defer {
+            deletingStem = nil
             loadEntries()
             search.invalidateIndex(dataDir: config.dataDir)
         }
@@ -387,10 +397,15 @@ public final class AppState {
             root.appendingPathComponent(Pipeline.Directory.rename.path)
                 .appendingPathComponent("\(stem).slug.txt").path,
         ]
-        let ordered = candidates.filter { !metadata.contains($0) } + metadata
+        // If the recording cannot be moved, keep its processing results available.
+        let audioPrefix = root.appendingPathComponent(Pipeline.Directory.audio.path).path + "/"
+        let ordered = candidates.filter { $0.hasPrefix(audioPrefix) }
+            + candidates.filter { !$0.hasPrefix(audioPrefix) && !metadata.contains($0) }
+            + metadata.filter(candidates.contains)
         for path in ordered {
+            let url = URL(fileURLWithPath: path)
             do {
-                try moveToTrash(URL(fileURLWithPath: path))
+                try await trashArtifact(at: url)
             } catch {
                 let error = error as NSError
                 // Outputs may already have been moved or deleted outside the app.
@@ -399,11 +414,24 @@ public final class AppState {
                    !FileManager.default.fileExists(atPath: path) {
                     continue
                 }
-                lifecycle.send(.deletionFailed("Couldn’t move \(URL(fileURLWithPath: path).lastPathComponent) to the Trash: \(error.localizedDescription)"))
+                lifecycle.send(.deletionFailed("Couldn’t move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"))
                 return
             }
         }
         ActivityLog.record("entry.trashed", [("entry", .entry(stem))])
+    }
+
+    private func trashArtifact(at url: URL) async throws {
+        do {
+            try moveToTrash(url)
+        } catch let error as CocoaError where [.fileWriteNoPermission, .fileReadNoPermission].contains(error.code) {
+            try await recycleInFinder(url)
+        }
+    }
+
+    private static func recycleUsingFinder(_ url: URL) async throws {
+        let recycled: [URL: URL] = try await NSWorkspace.shared.recycle([url])
+        guard !recycled.isEmpty else { throw CocoaError(.fileWriteNoPermission) }
     }
 
     /// Selects the speech model; a model that is not on disk downloads like any missing model.
@@ -424,7 +452,7 @@ public final class AppState {
     }
 
     var canInstallUpdate: Bool {
-        lifecycle.canInstallUpdate
+        deletingStem == nil && lifecycle.canInstallUpdate
     }
 
     public func installUpdate() async {

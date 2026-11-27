@@ -1350,7 +1350,7 @@ func runAppWorkflowCoverageTests() async {
         try expect(appState.pendingEntries.count == 1)
     }
 
-    test("AppState: deleting a completed eval log moves every artifact and removes its row") {
+    await testAsync("AppState: Finder moves refused audio to Trash and removes the completed log") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
             .appendingPathComponent("CaptainsLogDeleteWorkflow-\(UUID().uuidString)", isDirectory: true)
@@ -1367,6 +1367,8 @@ func runAppWorkflowCoverageTests() async {
         let cleaned = root.appendingPathComponent(".pipeline/02-logs/\(stem).md")
         let transcript = root.appendingPathComponent(".pipeline/01-transcribed/\(stem).md")
         let audio = root.appendingPathComponent("audio/\(stem).m4a")
+        let alternateAudio = root.appendingPathComponent("audio/\(stem).MOV")
+        let otherAudio = root.appendingPathComponent("audio/\(stem)-2.m4a")
         try fm.createDirectory(at: enriched.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: renamedDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: cleaned.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1376,7 +1378,9 @@ func runAppWorkflowCoverageTests() async {
         try fm.copyItem(at: completedFixture, to: renamedDir.appendingPathComponent("\(slug).md"))
         try fm.copyItem(at: completedFixture, to: cleaned)
         try fm.copyItem(at: transcriptFixture, to: transcript)
-        try fm.copyItem(at: audioFixture, to: audio)
+        for url in [audio, alternateAudio, otherAudio] {
+            try fm.copyItem(at: audioFixture, to: url)
+        }
         try slug.write(
             to: renamedDir.appendingPathComponent("\(stem).slug.txt"),
             atomically: true,
@@ -1385,25 +1389,35 @@ func runAppWorkflowCoverageTests() async {
         try Categorize.writeManifest(.init(sourceStem: stem, category: .personal), dataDirURL: root)
 
         let moved = LockedStringArray()
+        let recycled = LockedStringArray()
         let config = ConfigManager()
         config.dataDir = root.path
         let appState = AppState(config: config, moveToTrash: { url in
+            if url == audio { throw CocoaError(.fileWriteNoPermission) }
             moved.append(url.path)
-            if fm.fileExists(atPath: url.path) { try? fm.removeItem(at: url) }
+            try fm.removeItem(at: url)
+        }, recycleInFinder: { url in
+            recycled.append(url.path)
+            try fm.removeItem(at: url)
         })
         appState.loadEntries()
-        try expect(appState.allEntries.count == 1, "Completed log should appear before deletion")
-        try expect(appState.allEntries[0].stage == .done, "Fixture entry should be complete before deletion")
+        try expect(appState.allEntries.first { $0.stem == stem }?.stage == .done,
+                   "Fixture entry should be complete before deletion")
 
         let candidates = Pipeline.deletionCandidatePaths(stem: stem, slug: slug, dataDir: root.path)
-        appState.deleteEntry(stem: stem, slug: slug)
+        await appState.deleteEntry(stem: stem, slug: slug)
 
-        try expect(moved.snapshot().sorted() == candidates.sorted(), "Delete should send every pipeline artifact to Trash")
-        try expect(appState.allEntries.isEmpty, "Deleted entry should disappear from the Logs list")
+        try expect(recycled.snapshot() == [audio.path], "Finder should retry only the refused audio file")
+        try expect(moved.snapshot().sorted() == candidates.filter { $0 != audio.path }.sorted(),
+                   "Delete should send every other pipeline artifact to Trash")
+        try expect(!fm.fileExists(atPath: alternateAudio.path), "Delete should move all audio for the selected recording")
+        try expect(fm.fileExists(atPath: otherAudio.path), "Delete should leave other recordings in place")
+        try expect(appState.allEntries.map(\.stem) == ["\(stem)-2"], "Deleted entry should disappear from the Logs list")
+        try expect(appState.errorMessage == nil, "A successful Finder retry should clear the refusal")
         try expect(candidates.allSatisfy { !fm.fileExists(atPath: $0) }, "Delete should remove all fixture artifacts from the data directory")
     }
 
-    test("AppState: deleting a completed log after its final Markdown is moved away removes every remaining artifact") {
+    await testAsync("AppState: deleting a completed log after its final Markdown is moved away removes every remaining artifact") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
             .appendingPathComponent("CaptainsLogDeleteWorkflow-\(UUID().uuidString)", isDirectory: true)
@@ -1460,7 +1474,7 @@ func runAppWorkflowCoverageTests() async {
         try expect(entry.stage == .enriching, "Missing final Markdown should leave a paused enrichment entry")
         try expect(appState.canDeleteEntry(stem: entry.stem), "Paused entry must allow Trash")
         let candidates = Pipeline.deletionCandidatePaths(stem: stem, slug: slug, dataDir: root.path)
-        appState.deleteEntry(stem: entry.stem, slug: entry.slug)
+        await appState.deleteEntry(stem: entry.stem, slug: entry.slug)
 
         try expect(moved.snapshot().sorted() == candidates.sorted(), "Delete should send every pipeline artifact to Trash")
         try expect(fm.fileExists(atPath: movedMarkdown.path), "Moved Markdown must remain untouched")
@@ -1468,7 +1482,7 @@ func runAppWorkflowCoverageTests() async {
         try expect(candidates.allSatisfy { !fm.fileExists(atPath: $0) }, "Delete should remove all fixture artifacts from the data directory")
     }
 
-    test("AppState: cannot delete an entry while its pipeline is processing it") {
+    await testAsync("AppState: cannot delete an entry while its pipeline is processing it") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
             .appendingPathComponent("CaptainsLogDeleteActive-\(UUID().uuidString)", isDirectory: true)
@@ -1488,16 +1502,16 @@ func runAppWorkflowCoverageTests() async {
         let appState = AppState(config: config, processing: processing, moveToTrash: { moved.append($0.path) })
         appState.loadEntries()
 
-        appState.deleteEntry(stem: stem, slug: nil)
+        await appState.deleteEntry(stem: stem, slug: nil)
 
         try expect(moved.snapshot().isEmpty, "Active entry artifacts must not be sent to Trash")
         try expect(fm.fileExists(atPath: transcript.path), "Active transcript must remain on disk")
         try expect(appState.allEntries.map(\.stem) == [stem], "Active entry must remain visible")
     }
 
-    runTrashRetryRegressions()
+    await runTrashRetryRegressions()
 
-    test("AppState: a failed Trash move leaves the fixture entry visible") {
+    await testAsync("AppState: a failed Trash move leaves the fixture entry visible") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
             .appendingPathComponent("CaptainsLogDeleteFailure-\(UUID().uuidString)", isDirectory: true)
@@ -1516,9 +1530,9 @@ func runAppWorkflowCoverageTests() async {
         appState.loadEntries()
         try expect(appState.allEntries.map(\.stem) == [stem], "Fixture entry should be listed before deletion")
 
-        appState.deleteEntry(stem: stem, slug: nil)
+        await appState.deleteEntry(stem: stem, slug: nil)
 
-        try expect(attempted.snapshot().contains(transcript.path), "Deletion should attempt to move the transcript")
+        try expect(attempted.snapshot() == [transcript.path], "Deletion should attempt only the existing transcript")
         try expect(fm.fileExists(atPath: transcript.path), "Fake failed move should preserve the source artifact")
         try expect(appState.allEntries.map(\.stem) == [stem], "Entry should remain visible when its artifact remains")
     }
@@ -3210,7 +3224,7 @@ func runCoordinatorCoverageTests() async {
                     coordinator.queueProcessing(stem: stem)
                     coordinator.startProcessing(dataDir: root.path, isRecording: false, onProgress: {}, onComplete: {}, onError: { _ in })
                 }
-                state.deleteEntry(stem: stem, slug: nil)
+                await state.deleteEntry(stem: stem, slug: nil)
                 let protected = trashed.snapshot().isEmpty && FileManager.default.fileExists(atPath: transcript.path) == (mode != "reprocess")
                 if action == "pause" { state.pauseProcessing() }
                 let shutdownStarted = LockedValue(false)
@@ -7568,7 +7582,7 @@ func runTests() async {
     await runUpdateTests()
     runCoreCoverageTests()
     if !lightweightUnitOnly {
-        runTrashPermissionRegression()
+        await runTrashPermissionRegression()
         await runAppWorkflowCoverageTests()
         await runSearchCoverageTests()
         await runCoordinatorCoverageTests()
@@ -7937,44 +7951,64 @@ func runUpdateTests() async {
 }
 
 @MainActor
-func runTrashPermissionRegression() {
-    test("AppState: a refused Trash move reports why the paused entry remains") {
+func runTrashPermissionRegression() async {
+    await testAsync("AppState: a refused audio Trash move preserves the log and allows a retry") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("CaptainsLogTrashPermission-\(UUID().uuidString)")
         let stem = "2025-01-15-1200"
         let transcript = root.appendingPathComponent(".pipeline/01-transcribed/\(stem).md")
-        let source = URL(fileURLWithPath: fm.currentDirectoryPath)
-            .appendingPathComponent("eval/suites/enrich/input/02_personal_only.md")
+        let audio = root.appendingPathComponent("audio/\(stem).m4a")
+        let audioDirectory = audio.deletingLastPathComponent()
+        let repository = URL(fileURLWithPath: fm.currentDirectoryPath)
+        let source = repository.appendingPathComponent("eval/suites/enrich/input/02_personal_only.md")
+        let audioFixture = repository.appendingPathComponent(
+            "eval/suites/transcribe/audio/tng-nl01-vrije-dag-enterprise-corrected.m4a"
+        )
+        var trashed: [URL] = []
+        var finderAttempts: [URL] = []
         try fm.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer {
-            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: transcript.deletingLastPathComponent().path)
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: audioDirectory.path)
             try? fm.removeItem(at: root)
+            for url in trashed { try? fm.removeItem(at: url) }
         }
+        try fm.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
         try fm.copyItem(at: source, to: transcript)
+        try fm.copyItem(at: audioFixture, to: audio)
         let config = ConfigManager()
         config.dataDir = root.path
-        let state = AppState(config: config)
+        let state = AppState(config: config, moveToTrash: { url in
+            var destination: NSURL?
+            try fm.trashItem(at: url, resultingItemURL: &destination)
+            if let destination { trashed.append(destination as URL) }
+        }, recycleInFinder: { url in
+            finderAttempts.append(url)
+            throw CocoaError(.fileWriteNoPermission)
+        })
         state.loadEntries()
         try expect(state.allEntries.count == 1, "Transcribed fixture should appear before deletion")
-        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: transcript.deletingLastPathComponent().path)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: audioDirectory.path)
 
-        state.deleteEntry(stem: stem, slug: nil)
+        await state.deleteEntry(stem: stem, slug: nil)
 
-        try expect(fm.fileExists(atPath: transcript.path), "macOS must refuse moving a file out of a read-only directory")
+        try expect(finderAttempts == [audio], "A native permission refusal should retry the audio through Finder")
+        try expect(fm.fileExists(atPath: audio.path), "macOS must refuse moving a file out of a read-only directory")
+        try expect(fm.fileExists(atPath: transcript.path), "An audio refusal must keep the transcript available")
         try expect(state.allEntries.count == 1, "Refused Trash move must keep its entry visible")
-        try expect(state.errorMessage != nil, "A refused Trash move must explain why the entry was not deleted")
+        try expect(state.errorMessage?.contains(audio.lastPathComponent) == true, "A refused Trash move must identify the audio file")
         try expect(state.statusMessage == state.errorMessage, "The visible notification must explain the Trash failure")
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: transcript.deletingLastPathComponent().path)
-        state.deleteEntry(stem: stem, slug: nil)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: audioDirectory.path)
+        await state.deleteEntry(stem: stem, slug: nil)
         try expect(state.allEntries.isEmpty, "Retry should delete the entry once macOS allows the move")
+        try expect(trashed.count == 2, "macOS Trash should receive both the audio and transcript")
         try expect(state.errorMessage == nil, "A successful retry must clear the Trash failure")
     }
 }
 
 @MainActor
-func runTrashRetryRegressions() {
+func runTrashRetryRegressions() async {
     for refusal in [CocoaError.Code.fileWriteNoPermission, .fileNoSuchFile] {
-        test("AppState: refused named artifact preserves identity for Trash retry (\(refusal.rawValue))") {
+        await testAsync("AppState: refused named artifact preserves identity for Trash retry (\(refusal.rawValue))") {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appendingPathComponent("CaptainsLogTrashRetry-\(UUID().uuidString)")
             defer { try? fm.removeItem(at: root) }
@@ -8000,9 +8034,9 @@ func runTrashRetryRegressions() {
             let state = AppState(config: config, moveToTrash: { url in
                 if url == renamed && refuseRename { throw CocoaError(refusal) }
                 try fm.moveItem(at: url, to: trash.appendingPathComponent(UUID().uuidString))
-            })
+            }, recycleInFinder: { _ in throw CocoaError(refusal) })
             state.loadEntries()
-            state.deleteEntry(stem: stem, slug: slug)
+            await state.deleteEntry(stem: stem, slug: slug)
             try expect(!fm.fileExists(atPath: transcript.path), "Files before the refusal should have moved")
             try expect(fm.fileExists(atPath: marker.path), "Refused move must preserve the slug marker")
             try expect(fm.fileExists(atPath: manifest.path), "Refused move must preserve the category manifest")
@@ -8010,7 +8044,7 @@ func runTrashRetryRegressions() {
             try expect(state.errorMessage?.contains(renamed.lastPathComponent) == true, "The error should identify the refused artifact")
 
             refuseRename = false
-            state.deleteEntry(stem: stem, slug: state.allEntries.first?.slug)
+            await state.deleteEntry(stem: stem, slug: state.allEntries.first?.slug)
             try expect(state.allEntries.isEmpty, "Retry must remove the named entry")
             try expect(!fm.fileExists(atPath: renamed.path), "Retry must not orphan the named artifact")
             try expect(!fm.fileExists(atPath: marker.path) && !fm.fileExists(atPath: manifest.path), "Successful retry must remove identifying metadata")
@@ -8169,8 +8203,8 @@ func runAppReviewRegressionTests() async {
         config.dataDir = root.path
         let state = AppState(config: config, processing: processing, models: readyModels(), moveToTrash: { _ in
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
-        })
-        state.deleteEntry(stem: stem, slug: nil)
+        }, recycleInFinder: { _ in throw CocoaError(.fileWriteNoPermission) })
+        await state.deleteEntry(stem: stem, slug: nil)
         try expect(state.errorMessage?.contains("Trash") == true, "The failed move is reported")
         state.resumeProcessing(stem: "2025-01-14-0930", fromStage: .cleaning)
         for _ in 0..<1000 where processing.processingStem == nil { try await Task.sleep(for: .milliseconds(1)) }
