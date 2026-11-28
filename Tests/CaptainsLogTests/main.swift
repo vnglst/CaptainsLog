@@ -5451,6 +5451,46 @@ func runTests() async {
         try expect(!Enrich.hasSummary("summary: \"\""))
     }
 
+    await testAsync("Enrich: an output-limit hit or missing summary is retried up to three attempts") {
+        let attempts = LockedStringArray()
+        let yaml = try await Enrich.generateAccepted { attempt in
+            attempts.append(String(attempt))
+            switch attempt {
+            case 0: throw LLM.LLMError.outputLimitReached(Enrich.defaultMaxTokens)
+            case 1: return "date: \"2026-11-27\"\ntags:\n  - darmok"
+            default: return "summary: Dathon and Picard at El-Adrel."
+            }
+        }
+        try expect(attempts.snapshot() == ["0", "1", "2"])
+        try expect(yaml.hasPrefix("summary: Dathon"))
+
+        let exhausted = LockedStringArray()
+        do {
+            _ = try await Enrich.generateAccepted { attempt in
+                exhausted.append(String(attempt))
+                throw LLM.LLMError.outputLimitReached(Enrich.defaultMaxTokens)
+            }
+            try expect(false, "Three output-limit hits must fail the stage")
+        } catch let error as LLM.LLMError {
+            try expect(error == .outputLimitReached(Enrich.defaultMaxTokens))
+        }
+        try expect(exhausted.snapshot() == ["0", "1", "2"])
+
+        do {
+            _ = try await Enrich.generateAccepted { _ in "date: \"2026-11-27\"" }
+            try expect(false, "Three outputs without a summary must fail the stage")
+        } catch { try expect(error is Enrich.EnrichError) }
+
+        let other = LockedStringArray()
+        do {
+            _ = try await Enrich.generateAccepted { attempt in
+                other.append(String(attempt))
+                throw CancellationError()
+            }
+        } catch { try expect(error is CancellationError) }
+        try expect(other.snapshot() == ["0"], "Other errors such as cancellation must not be retried")
+    }
+
     test("Enrich: rejected output shape describes structure without content") {
         let yaml = """
         date: "2026-11-23"

@@ -35,11 +35,8 @@ public enum Enrich {
         Logger.llm.info("Enriching...")
         let start = Date()
 
-        // Unconstrained sampling can stop before the final schema key. Retry once
-        // instead of writing a log whose frontmatter silently lacks its summary.
-        var yaml = ""
-        for attempt in 0..<2 {
-            yaml = try await LLM.generate(
+        let yaml = try await generateAccepted { attempt in
+            try await LLM.generate(
                 container: container,
                 systemPrompt: renderedPrompt.systemPrompt,
                 userMessage: renderedPrompt.userMessage,
@@ -49,13 +46,6 @@ public enum Enrich {
                 seed: seed.map { $0 &+ UInt32(attempt) },
                 diagnostic: diagnostic
             )
-            if hasSummary(yaml) {
-                ActivityLog.record("enrich.accepted", [("attempt", .int(attempt + 1))])
-                break
-            }
-            Logger.llm.info("Enrichment output has no summary (attempt \(attempt + 1)).")
-            ActivityLog.record("enrich.rejected", [("attempt", .int(attempt + 1))] + OutputShape(yaml).fields)
-            if attempt == 1 { throw EnrichError.missingSummary }
         }
 
         let elapsed = Date().timeIntervalSince(start)
@@ -143,6 +133,34 @@ public enum Enrich {
                 .joined(separator: "\n")
         }
         return prompt
+    }
+
+    static let maxAttempts = 3
+
+    /// Unconstrained sampling can stop before the final schema key, or loop in a
+    /// list until it hits the output limit. Each attempt uses a different seed, so
+    /// retry both instead of writing a log whose frontmatter lacks its summary.
+    static func generateAccepted(
+        _ generate: @Sendable (_ attempt: Int) async throws -> String
+    ) async throws -> String {
+        for attempt in 0..<maxAttempts {
+            let number = attempt + 1
+            let yaml: String
+            do {
+                yaml = try await generate(attempt)
+            } catch LLM.LLMError.outputLimitReached(let tokens) where number < maxAttempts {
+                Logger.llm.info("Enrichment reached its \(tokens)-token output limit (attempt \(number)).")
+                ActivityLog.record("enrich.rejected", [("attempt", .int(number)), ("reason", .label("output-limit"))])
+                continue
+            }
+            if hasSummary(yaml) {
+                ActivityLog.record("enrich.accepted", [("attempt", .int(number))])
+                return yaml
+            }
+            Logger.llm.info("Enrichment output has no summary (attempt \(number)).")
+            ActivityLog.record("enrich.rejected", [("attempt", .int(number))] + OutputShape(yaml).fields)
+        }
+        throw EnrichError.missingSummary
     }
 
     public enum EnrichError: LocalizedError {
