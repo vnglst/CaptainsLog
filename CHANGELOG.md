@@ -12,6 +12,8 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-28
+
 - Add category details to Context to help CaptainsLog categorize future logs. Categories are edited in a standard macOS list: + and − below it, drag to reorder, and the selected category's name and description underneath. Renaming applies to new logs; filed logs keep their folder. The built-in descriptions are shorter.
 - Reprocess a single log from a chosen point: category, name and metadata only, from cleanup (keeps the transcript), or everything. Outdated results of the redone steps are removed, including copies in a previous category folder.
 - Delete processing outputs from a chosen stage for all recordings, in Settings or with `cl delete-outputs --from cleanup|metadata`, to keep transcripts and redo only later stages.
@@ -22,6 +24,10 @@ entry. Git links provide the complete commit history for each release.
 - Fix code review bugs: microphones with several input streams no longer corrupt memory when devices are listed; same-day logs that get the same name now keep separate files; enrichment tries up to three times, also when the model runs into its output limit, then reports an error, instead of saving a log without a summary; dates in new recordings and logs use the Gregorian calendar whatever the system calendar; re-running a CLI stage or importing audio with an existing name no longer keeps an old log or replaces another recording; an update installed outside the app during a recording waits until the app is idle before blocking new work; accented letters and emoji split across model tokens are no longer garbled; and editing spelling corrections no longer rewrites the personal context file.
 - Improve the Logs list and log view: each log shows its category with a colour; the category filter stays open so several categories can be switched on or off, with one link to show them all again; returning from a log keeps your place in the list; log text is larger; a log shows all its metadata, including people, companies and other names; the title and metadata scroll with the text while the back, copy and reveal actions stay in place, and the metadata folds behind a one-line Details summary that starts closed; and transcription shows how much of the recording is done. Summaries written as multi-line YAML are no longer missing from the list and log view.
 - Add an activity log for reporting problems: Settings → Diagnostics copies a record of what the app did and how each step ended (stages, timings, token counts, error types, and the structure of rejected enrichment output). It never contains recordings, transcripts, notes, filenames or model output. `cl activity` prints it.
+
+### Release
+
+- Publish the 0.10.0 app/CLI archive and matching Homebrew cask version and checksum.
 
 ## [0.9.0] - 2026-11-13
 
@@ -425,7 +431,8 @@ entry. Git links provide the complete commit history for each release.
 
 - Make release tests work on clean runners without preinstalled inference models.
 
-[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/vnglst/CaptainsLog/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/vnglst/CaptainsLog/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/vnglst/CaptainsLog/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/vnglst/CaptainsLog/compare/v0.7.1...v0.7.2
