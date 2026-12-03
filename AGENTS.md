@@ -66,6 +66,7 @@ backlog task edit TASK-1 --status "Complete"  # After your review
 
 ## Development
 
+- Commit when asked, but push only when the owner explicitly asks; a commit request is not a push request. This overrides the global push-after-commit rule for this repo.
 - Use Conventional Commits for every new commit: `type(scope): description`, with an optional scope. Use `feat` for features, `fix` for fixes, `perf` for performance improvements, and `!` or a `BREAKING CHANGE:` footer for breaking changes. Documentation, tests, CI, refactors, and maintenance use their matching types. Do not rewrite older history to retrofit the convention.
 - Think through assumptions before changing code. Prefer the smallest change that solves the request; avoid unrelated refactors.
 - Keep the CLI usable without Xcode. Use Swift and command-line tools for builds and tests.
