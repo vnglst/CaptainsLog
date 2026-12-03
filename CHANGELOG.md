@@ -12,7 +12,7 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
-- Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file.
+- Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file. Switching back from AirPods to the built-in microphone no longer fails to start recording, newly connected input devices appear without restarting the app, an earlier failed recording no longer shows a finished processing run as an error, and a run that ends with failed logs says "Done, N failed". The activity log now records the cause of a failed recording, without its message.
 - Smaller app: the bundled llama runtime is arm64-only without SDK headers, and the executables are stripped. Debug symbols are kept outside the bundle in `dist/dSYMs/<version>`.
 - `make pipeline-timings LOG=...` summarizes per-stage timings from an isolated run's activity log.
 

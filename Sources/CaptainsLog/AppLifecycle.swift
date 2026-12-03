@@ -21,7 +21,7 @@ public final class AppLifecycle {
 
     enum Event {
         case recordingStarted, recordingPaused, recordingResumed, recordingFinishing, recordingStopped
-        case recordingFailed(String), recordingError(String?)
+        case recordingFailed(String, cause: (any Error)? = nil), recordingError(String?)
         case modelState(ModelState), modelsMissing(Bool)
         case modelDownloadStarted(UUID, String), modelDownloadProgress(UUID, Double), modelDownloadFinished(UUID)
         case processingStage(AppStage), processingMessage(String), processingError(String?)
@@ -52,6 +52,8 @@ public final class AppLifecycle {
     private(set) var ownedStem: String?
     private(set) var queue: [QueuedProcessing] = []
     private(set) var failedEntries: [String: String] = [:]
+    // Results of the current worker run, so its final status counts only its own entries.
+    private var runFailures = Set<String>()
     private(set) var worker: Worker = .idle
     private(set) var isTerminating = false
     private(set) var updateChecking = false
@@ -144,7 +146,9 @@ public final class AppLifecycle {
         case .recordingResumed: ActivityLog.record("recording.resumed")
         case .recordingFinishing: ActivityLog.record("recording.finishing")
         case .recordingStopped: ActivityLog.record("recording.stopped")
-        case .recordingFailed: ActivityLog.record("recording.failed")
+        case .recordingFailed(_, let cause):
+            if let cause { ActivityLog.record("recording.failed", [("error", .error(cause))]) }
+            else { ActivityLog.record("recording.failed") }
         case .recordingError(let message):
             if message != nil { ActivityLog.record("recording.error") }
         case .modelState(.ready): ActivityLog.record("models.ready")
@@ -198,7 +202,7 @@ public final class AppLifecycle {
             if isRecording { recording = .finishing }
         case .recordingStopped: recording = .idle
         case .recordingError(let message): recordingError = message
-        case .recordingFailed(let message):
+        case .recordingFailed(let message, _):
             recording = .idle
             recordingError = message
             if !isProcessing {
@@ -225,6 +229,13 @@ public final class AppLifecycle {
         case .workerStarted:
             worker = .running
             deletionError = nil
+            runFailures = []
+            // A failed recording that was already reported must not turn this
+            // run's "Done" into an error. recordingFailed also copied it into processingError.
+            if !isRecording, let stale = recordingError {
+                if processingError == stale { processingError = nil }
+                recordingError = nil
+            }
         case .processingStarted(let stem):
             queue.removeAll { $0.stem == stem }
             ownedStem = stem
@@ -236,12 +247,14 @@ public final class AppLifecycle {
             processingMessage = "\(stage.rawValue.capitalized)..."
         case .processingCompleted(let stem):
             failedEntries.removeValue(forKey: stem)
+            runFailures.remove(stem)
             ownedStem = nil
             processingStem = nil
             processingStage = .done
             processingMessage = "Done"
         case .processingFailed(let stem, let message):
             failedEntries[stem] = message
+            runFailures.insert(stem)
             processingError = message
             if ownedStem == stem { ownedStem = nil; processingStem = nil }
             if worker != .running || processingStem == nil {
@@ -254,10 +267,13 @@ public final class AppLifecycle {
             processingStage = .idle
             processingMessage = "Paused"
         case .queueCompleted:
-            // Failure and interruption leave the stage idle; keep their message.
+            // A run that ends on a failure or interruption leaves the stage idle;
+            // keep that message.
             guard processingStage != .idle else { return }
             processingStage = .done
-            processingMessage = "Done"
+            // Earlier entries of this run may have failed; say so instead of a plain "Done".
+            processingMessage = runFailures.isEmpty
+                ? "Done" : "Done, \(runFailures.count) failed. Retry available."
         case .processingPaused:
             queue.removeAll()
             worker = worker == .idle ? .idle : .draining

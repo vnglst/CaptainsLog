@@ -130,16 +130,23 @@ public final class RecordingState {
             ?? devices.first?.uid
     }
 
+    // Device-change notifications can arrive in bursts; only the newest snapshot is applied.
+    private var deviceRefreshGeneration = 0
+
     func refreshDevices() {
+        deviceRefreshGeneration += 1
         applyDevices(dependencies.listInputDevices(), defaultUID: dependencies.defaultInputDevice()?.uid)
     }
 
     func refreshDevicesInBackground() async {
+        deviceRefreshGeneration += 1
+        let generation = deviceRefreshGeneration
         let dependencies = dependencies
         let result = await Task.detached(priority: .utility) {
             let devices = dependencies.listInputDevices()
             return (devices, dependencies.defaultInputDevice()?.uid)
         }.value
+        guard generation == deviceRefreshGeneration else { return }
         applyDevices(result.0, defaultUID: result.1)
     }
 
@@ -248,7 +255,7 @@ public final class RecordingState {
             recordingTask = nil
             lifecycle.send(.recordingStopped)
             guard !Task.isCancelled else { return }
-            lifecycle.send(.recordingFailed(error.localizedDescription))
+            lifecycle.send(.recordingFailed(error.localizedDescription, cause: error))
             onError(error)
         }
     }

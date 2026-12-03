@@ -2928,7 +2928,7 @@ func runCoordinatorCoverageTests() async {
         try expect(updates == 2, "Both the failed and successful entries should refresh progress")
         try expect(coordinator.failureMessage(for: stems[0]) == "First entry failed")
         try expect(coordinator.failureMessage(for: stems[1]) == nil)
-        try expect(coordinator.stage == .done && coordinator.statusMessage == "Done")
+        try expect(coordinator.stage == .done && coordinator.statusMessage == "Done, 1 failed. Retry available.")
         try expect(coordinator.processingStem == nil)
     }
 
@@ -8399,6 +8399,69 @@ func runAppReviewRegressionTests() async {
         try expect(drained.get())
         try expect(coordinator.stage != .done && coordinator.statusMessage == "Processing failed. Retry available.",
                    "A failed run must keep its failure status, got \(coordinator.statusMessage)")
+    }
+
+    test("AppLifecycle: an earlier failed recording does not turn a later processing Done into an error") {
+        let lifecycle = AppLifecycle()
+        try expect(lifecycle.enqueue(stem: "2025-01-14-0930", prepared: false))
+        // The recording fails while the work is already queued.
+        lifecycle.send(.recordingStarted)
+        lifecycle.send(.recordingFailed("Riker could not open the comm channel"))
+        try expect(lifecycle.recordingError != nil)
+        lifecycle.send(.workerStarted)
+        lifecycle.send(.processingStarted("2025-01-14-0930"))
+        lifecycle.send(.processingCompleted("2025-01-14-0930"))
+        lifecycle.send(.queueCompleted)
+        try expect(lifecycle.processingMessage == "Done", "Got \(lifecycle.processingMessage)")
+        try expect(lifecycle.recordingError == nil && lifecycle.processingError == nil
+                   && lifecycle.deletionError == nil, "Done must not carry a stale error")
+    }
+
+    test("AppLifecycle: a batch with a failed entry ends with a Done that names the failure") {
+        let lifecycle = AppLifecycle()
+        for stem in ["2025-01-14-0930", "2025-01-14-1015"] {
+            try expect(lifecycle.enqueue(stem: stem, prepared: false))
+        }
+        lifecycle.send(.workerStarted)
+        lifecycle.send(.processingStarted("2025-01-14-0930"))
+        lifecycle.send(.processingFailed("2025-01-14-0930", "Darmok at Tanagra"))
+        lifecycle.send(.processingStarted("2025-01-14-1015"))
+        lifecycle.send(.processingCompleted("2025-01-14-1015"))
+        lifecycle.send(.queueCompleted)
+        try expect(lifecycle.processingMessage == "Done, 1 failed. Retry available.",
+                   "Got \(lifecycle.processingMessage)")
+
+        // A run that ends on a success after an earlier failure; the next run does not count it again.
+        let nextRun = AppLifecycle()
+        for stem in ["2025-01-14-0930", "2025-01-14-1015"] {
+            try expect(nextRun.enqueue(stem: stem, prepared: false))
+        }
+        nextRun.send(.workerStarted)
+        nextRun.send(.processingStarted("2025-01-14-1015"))
+        nextRun.send(.processingFailed("2025-01-14-1015", "Darmok at Tanagra"))
+        nextRun.send(.processingStarted("2025-01-14-0930"))
+        nextRun.send(.processingCompleted("2025-01-14-0930"))
+        nextRun.send(.queueCompleted)
+        try expect(nextRun.processingMessage == "Done, 1 failed. Retry available.",
+                   "Got \(nextRun.processingMessage)")
+        nextRun.send(.workerDrained)
+        try expect(nextRun.enqueue(stem: "2025-01-14-1100", prepared: false))
+        nextRun.send(.workerStarted)
+        nextRun.send(.processingStarted("2025-01-14-1100"))
+        nextRun.send(.processingCompleted("2025-01-14-1100"))
+        nextRun.send(.queueCompleted)
+        try expect(nextRun.processingMessage == "Done", "Got \(nextRun.processingMessage)")
+    }
+
+    test("ActivityLog: a failed recording records the Core Audio cause without its message") {
+        let cause = NSError(domain: "com.apple.coreaudio.avfaudio", code: -10868,
+                            userInfo: [NSLocalizedDescriptionKey: "Geordi's headset"])
+        let line = ActivityLog.render("recording.failed", [
+            ("error", .error(Recorder.RecorderError.engineStartFailed(cause))),
+        ], at: Date(timeIntervalSince1970: 0))
+        try expect(line.contains("engineStartFailed") && line.contains("error.cause=")
+                   && line.contains("com.apple.coreaudio.avfaudio#-10868"), "Got \(line)")
+        try expect(!line.contains("Geordi"), "The log must not contain the error message: \(line)")
     }
 
     test("ConfigManager: a home-relative data folder in config.json resolves to an absolute path") {

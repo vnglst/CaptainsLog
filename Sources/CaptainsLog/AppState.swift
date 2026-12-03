@@ -499,6 +499,10 @@ public final class AppState {
         // suggests readiness while a fresh installation still needs downloads.
         ensureModelsDownloaded()
         await Task.yield()
+        // Register before the first snapshot so a device that connects during launch is not missed.
+        Recorder.observeInputDeviceChanges { [weak self] in
+            Task { @MainActor in await self?.recording.refreshDevicesInBackground() }
+        }
         async let deviceRefresh: Void = recording.refreshDevicesInBackground()
         await reloadEntries()
         await deviceRefresh

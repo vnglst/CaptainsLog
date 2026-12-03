@@ -100,6 +100,12 @@ extension RecorderOperations {
                 )
                 if status != noErr {
                     Logger.recorder.warning("Could not set input device (status \(status)), using default")
+                } else {
+                    // After a switch between devices with different sample rates (e.g.
+                    // AirPods at 24 kHz back to the built-in mic at 48 kHz) the input chain
+                    // keeps the old format until the graph is prepared again, and
+                    // engine.start() then intermittently fails with -10868.
+                    engine.prepare()
                 }
             } else if selectedDevice != nil {
                 Logger.recorder.warning("Audio unit unavailable, using default input device")
@@ -147,6 +153,25 @@ extension RecorderOperations {
 }
 
 public enum Recorder {
+
+    /// Calls `onChange` on the main queue when an audio device connects or
+    /// disconnects, or when the system default input changes. The listener stays
+    /// registered for the life of the process.
+    public static func observeInputDeviceChanges(_ onChange: @escaping @Sendable () -> Void) {
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, .main
+            ) { _, _ in onChange() }
+            if status != noErr {
+                Logger.recorder.warning("Could not observe audio device changes (status \(status))")
+            }
+        }
+    }
 
     public static func listInputDevices() -> [AudioDevice] {
         var propSize: UInt32 = 0
@@ -246,11 +271,22 @@ public enum Recorder {
         "\(DateStamp.string(format: "yyyy-MM-dd-HHmm")).m4a"
     }
 
-    public enum RecorderError: LocalizedError {
+    public enum RecorderError: LocalizedError, ActivityDescribable {
         case engineStartFailed(Error)
         case missingNativeAudioBuffer
         case unsupportedInputFormat(sampleRate: Double, channelCount: UInt32)
         case tapRejected(String)
+
+        /// Content-free detail for the activity log: the Core Audio cause and the
+        /// rejected format, never a message or device name.
+        public var activityFields: [ActivityLog.Field] {
+            switch self {
+            case .engineStartFailed(let underlying): return [("cause", .error(underlying))]
+            case .unsupportedInputFormat(let sampleRate, let channelCount):
+                return [("sample_rate", .int(Int(sampleRate))), ("channels", .int(Int(channelCount)))]
+            case .missingNativeAudioBuffer, .tapRejected: return []
+            }
+        }
 
         public var errorDescription: String? {
             switch self {
