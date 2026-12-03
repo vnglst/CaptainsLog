@@ -167,9 +167,9 @@ func prepareRelease(_ arguments: [String]) throws {
     var arguments = arguments
     let requested = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 } ?? "auto"
     if arguments.first == requested { arguments.removeFirst() }
-    try require(arguments.count <= 1, "Use [auto|patch|minor|major|version] [--dry-run|--publish]")
+    try require(arguments.count <= 1, "Use [auto|patch|minor|major|version] [--dry-run|--no-publish]")
     let option = arguments.first
-    try require(option == nil || option == "--dry-run" || option == "--publish", "Unknown release option")
+    try require(option == nil || option == "--dry-run" || option == "--no-publish" || option == "--publish", "Unknown release option")
     try require(FileManager.default.changeCurrentDirectoryPath(git("rev-parse", "--show-toplevel")), "Cannot open repository")
     let current = try read("VERSION").trimmingCharacters(in: .whitespacesAndNewlines)
     let bump: String
@@ -208,8 +208,8 @@ func prepareRelease(_ arguments: [String]) throws {
     try run(["git", "commit", "-m", "chore(release): CaptainsLog \(version)"])
     try run(["git", "tag", "-a", tag, "-m", "CaptainsLog \(version)"])
     let push = ["git", "push", "--atomic", "origin", "main", tag]
-    print("Prepared \(tag). Publish/retry with: \(push.joined(separator: " "))")
-    if option == "--publish" { try run(push) }
+    print("Prepared \(tag). Push command (retry with): \(push.joined(separator: " "))")
+    if option != "--no-publish" { try run(push) }
 }
 func selfTest() throws {
     let fixture = "# Changelog\n\n## [Unreleased]\n\n- Synthetic fix.\n\n## [0.1.2] - 2026-10-01\n\n- Previous feature.\n\n[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.1.2...HEAD\n"
@@ -256,7 +256,7 @@ func selfTest() throws {
     print("Release note/version checks passed.")
 }
 let usage = """
-Usage: make release [BUMP=auto|patch|minor|major|version] [ARGS=--dry-run|--publish]
+Usage: make release [BUMP=auto|patch|minor|major|version] [ARGS=--dry-run|--no-publish]
        make release-notes VERSION=<version>
        make release-check BASE=<base> HEAD=<head>
        make release-cask VERSION=<version> SHA256=<sha256>

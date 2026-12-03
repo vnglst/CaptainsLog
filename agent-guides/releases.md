@@ -33,12 +33,12 @@ From a clean `main` checkout, preview a release:
 make release ARGS=--dry-run
 ```
 
-Create the release locally, or create and publish it in one command:
+Create and publish the release in one command, or prepare it locally only:
 
 ```sh
 make release
-# Or, after reviewing the changes:
-make release ARGS=--publish
+# Or, to inspect the commit before pushing:
+make release ARGS=--no-publish
 ```
 
 Use `BUMP=auto` explicitly if desired, or override with `BUMP=patch`, `BUMP=minor`,
@@ -57,7 +57,7 @@ tasks](../backlog/tasks) for outstanding acceptance checks.
 After checks pass, the command bumps `VERSION`, moves Unreleased entries into a
 dated release section, adds the packaging entry, updates comparison links, and
 creates a `chore(release): CaptainsLog <version>` commit and annotated tag.
-Without `--publish`, inspect the
+With `--no-publish`, inspect the
 commit and then push both together using the command printed by the script.
 If a push fails, the local commit and tag remain; retry that printed push instead
 of running another version bump.

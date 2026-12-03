@@ -35,7 +35,7 @@ help:
 	  '' \
 	  'Options: CONFIGURATION=debug|release, ARGS="..."' \
 	  'Evals: MODE=all|pipeline|suites, STAGE=filename, CASE="fixture stem"' \
-	  'Release: BUMP=auto|patch|minor|major|version, ARGS=--dry-run|--publish' \
+	  'Release: BUMP=auto|patch|minor|major|version, ARGS=--dry-run|--no-publish' \
 	  '' \
 	  'Iteration: cli, tests-unit, tests-coverage, tests-updates, tests-release,' \
 	  'tests-evals, tests-runtime, tests-enrich, tests-model, tests-recorder, tests-app-performance, tests-search-shutdown, ui, evals-list,' \

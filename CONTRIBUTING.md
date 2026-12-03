@@ -52,8 +52,9 @@ a short video for UI changes, or sample output for CLI changes, using synthetic 
 ## Releases
 
 From clean `main`, preview with `make release ARGS=--dry-run`. After reviewing the
-changelog and completing relevant checks, `make release` prepares a local commit
-and tag; `make release ARGS=--publish` also publishes.
+changelog and completing relevant checks, `make release` prepares the commit
+and tag and pushes them, which publishes; `make release ARGS=--no-publish` stops
+before the push.
 
 Release preparation does not build or test. Pushing the tag triggers the release
 build and publication workflow; ordinary pushes and PRs do not run CI.

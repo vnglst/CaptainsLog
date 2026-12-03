@@ -12,6 +12,8 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- `make release` now pushes the release commit and tag by default; `ARGS=--no-publish` prepares it locally.
+
 ## [0.10.1] - 2026-12-03
 
 - Fix the date in names and metadata of recordings without a date in their filename (such as imported Voice Memos): use the audio's creation date instead of the processing date.
