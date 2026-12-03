@@ -1,10 +1,10 @@
 ---
 id: TASK-114
 title: Sometimes summaries are missing after enriching
-status: Next
+status: Verify
 assignee: []
 created_date: '2026-11-23T17:42:00Z'
-updated_date: '2026-12-03T16:54:20Z'
+updated_date: '2026-12-03T17:56:27Z'
 labels:
   - bug
 dependencies: []
