@@ -12,6 +12,8 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Fix the date in names and metadata of recordings without a date in their filename (such as imported Voice Memos): use the audio's creation date instead of the processing date.
+
 ## [0.10.0] - 2026-11-28
 
 - Add category details to Context to help CaptainsLog categorize future logs. Categories are edited in a standard macOS list: + and − below it, drag to reorder, and the selected category's name and description underneath. Renaming applies to new logs; filed logs keep their folder. The built-in descriptions are shorter.

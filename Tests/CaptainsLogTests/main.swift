@@ -1845,13 +1845,29 @@ func runCoreCoverageTests() {
     }
 
     test("Core coverage: pipeline extracts date and recording time from a stem fallback") {
-        try expect(Pipeline.extractDate(from: "2026-07-10-1205-idea") == "2026-07-10")
+        try expect(Pipeline.extractDate(
+            from: "2026-07-10-1205-idea", dataDirURL: URL(fileURLWithPath: "/definitely/missing")
+        ) == "2026-07-10")
         try expect(Pipeline.extractRecordingTime(
             stem: "2026-07-10-1205-idea", dataDirURL: URL(fileURLWithPath: "/definitely/missing")
         ) == "12:05")
         try expect(Pipeline.extractRecordingTime(
             stem: "not-a-timestamp", dataDirURL: URL(fileURLWithPath: "/definitely/missing")
         ) == "00:00")
+    }
+
+    test("Core coverage: pipeline dates an undated stem by its audio creation date") {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audioDir = root.appendingPathComponent("audio")
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        let audio = audioDir.appendingPathComponent("Imported memo.m4a")
+        try Data().write(to: audio)
+        guard let created = EntryDate.parse(day: "2025-03-14", time: "08:30") else {
+            throw NSError(domain: "UndatedStem", code: 1)
+        }
+        try FileManager.default.setAttributes([.creationDate: created], ofItemAtPath: audio.path)
+        try expect(Pipeline.extractDate(from: "Imported memo", dataDirURL: root) == "2025-03-14")
     }
 
     test("Logs: metadata, recording and creation dates share chronological ordering") {

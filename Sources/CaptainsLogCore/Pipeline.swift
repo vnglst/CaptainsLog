@@ -748,7 +748,7 @@ public enum Pipeline {
             )
             await categoryDiagnostics.log("Pipeline processing began from \(fromStage.rawValue). Trace: \(categoryDiagnostics.path)")
             AppPerformanceTrace.mark("pipeline-diagnostics-ready")
-            let date = extractDate(from: stem)
+            let date = extractDate(from: stem, dataDirURL: dataDirURL)
             let recordingTime = extractRecordingTime(stem: stem, dataDirURL: dataDirURL)
             AppPerformanceTrace.mark("pipeline-date-ready")
             let promptConfig = CaptainsLogConfig.load().withDataDir(dataDir)
@@ -1153,10 +1153,17 @@ public enum Pipeline {
         return stageOrder(preferred) > stageOrder(detected) ? detected : preferred
     }
 
-    static func extractDate(from stem: String) -> String {
+    /// Uses the stem's date prefix, then the audio file's creation date, so names
+    /// and metadata of imported recordings keep the recording day, not the processing day.
+    static func extractDate(from stem: String, dataDirURL: URL) -> String {
         if let datePattern = try? Regex(#"^\d{4}-\d{2}-\d{2}"#),
            let match = stem.firstMatch(of: datePattern) {
             return String(stem[match.range])
+        }
+        let audioPath = sourceAudioPath(stem: stem, dataDirURL: dataDirURL)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: audioPath),
+           let creationDate = attrs[.creationDate] as? Date {
+            return DateStamp.string(creationDate, format: "yyyy-MM-dd")
         }
         return DateStamp.string(format: "yyyy-MM-dd")
     }
