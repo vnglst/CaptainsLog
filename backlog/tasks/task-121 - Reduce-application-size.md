@@ -1,10 +1,10 @@
 ---
 id: TASK-121
 title: Reduce application size
-status: Next
+status: Verify
 assignee: []
 created_date: '2026-12-03T16:24:45Z'
-updated_date: '2026-12-03T16:54:20Z'
+updated_date: '2026-12-03T17:56:27Z'
 labels: []
 dependencies: []
 ordinal: 109000

@@ -88,6 +88,7 @@ extension Tools {
         let executable = macos.appendingPathComponent("CaptainsLog"), cli = macos.appendingPathComponent("cl")
         try copy(products.appendingPathComponent("CaptainsLogApp"), executable); try copy(products.appendingPathComponent("cl"), cli)
         try bundleRuntime([products.path, app.path, executable.path, cli.path]); try checkRuntime([app.path])
+        try slimBundle(app: app, executables: [executable, cli], symbols: path("dist/dSYMs/\(version)"))
         try mlxMetallib([macos.path])
         if exists("Resources/AppIcon.icns") { try copy(path("Resources/AppIcon.icns"), resources.appendingPathComponent("AppIcon.icns")) }
         else { print("Warning: Resources/AppIcon.icns not found. Run make icons to generate.") }
@@ -114,6 +115,25 @@ extension Tools {
         try run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app.path, tempArchive.path])
         if fm.fileExists(atPath: archive.path) { try fm.removeItem(at: archive) }; try fm.moveItem(at: tempArchive, to: archive)
         print("App: \(app.path)\nArchive: \(archive.path)\n\(try hash(archive))  \(archive.path)")
+    }
+    /// Keep the shipped bundle arm64-only and without symbols or SDK-only framework parts.
+    func slimBundle(app: URL, executables: [URL], symbols: URL) throws {
+        let framework = app.appendingPathComponent("Contents/Frameworks/llama.framework")
+        let binary = framework.appendingPathComponent("Versions/A/llama"), thin = URL(fileURLWithPath: binary.path + ".arm64")
+        try run(["lipo", binary.path, "-thin", "arm64", "-output", thin.path])
+        try fm.removeItem(at: binary); try fm.moveItem(at: thin, to: binary)
+        for name in ["Headers", "Modules"] {
+            for item in [framework.appendingPathComponent(name), framework.appendingPathComponent("Versions/A/\(name)")] where fm.fileExists(atPath: item.path) {
+                try fm.removeItem(at: item)
+            }
+        }
+        // One folder per version, so a released build keeps the symbols for its crash reports.
+        if fm.fileExists(atPath: symbols.path) { try fm.removeItem(at: symbols) }
+        try mkdir(symbols)
+        for executable in executables {
+            try run(["dsymutil", executable.path, "-o", symbols.appendingPathComponent("\(executable.lastPathComponent).dSYM").path])
+            try run(["strip", "-x", executable.path])
+        }
     }
     func makeIconset() throws {
         let temp = try temporary("captainslog-icons-"); defer { try? fm.removeItem(at: temp) }
