@@ -92,7 +92,7 @@ final class LockedValue<Value>: @unchecked Sendable {
 }
 
 private final class TestRecorderAudioEngine: RecorderAudioEngine, @unchecked Sendable {
-    let inputFormat = RecorderAudioFormat(sampleRate: 48_000, channelCount: 1)
+    let inputFormat: RecorderAudioFormat
     let events: LockedStringArray
     let started: @Sendable () -> Void
     let installError: Error?
@@ -102,11 +102,13 @@ private final class TestRecorderAudioEngine: RecorderAudioEngine, @unchecked Sen
 
     init(
         events: LockedStringArray,
+        inputFormat: RecorderAudioFormat = RecorderAudioFormat(sampleRate: 48_000, channelCount: 1),
         installError: Error? = nil,
         startError: Error? = nil,
         started: @escaping @Sendable () -> Void = {}
     ) {
         self.events = events
+        self.inputFormat = inputFormat
         self.installError = installError
         self.startError = startError
         self.started = started
@@ -6012,6 +6014,121 @@ func runTests() async {
         }
         try expect(events.snapshot().suffix(2).elementsEqual(["stop", "removeTap"]))
         try expect(!events.snapshot().contains("start"))
+    }
+
+    await testAsync("Recorder: an unusable input format fails before the writer, tap or engine start") {
+        let events = LockedStringArray()
+        let engine = TestRecorderAudioEngine(
+            events: events,
+            inputFormat: RecorderAudioFormat(sampleRate: 0, channelCount: 0)
+        )
+        let operations = RecorderOperations(
+            listInputDevices: { [] },
+            makeEngine: { _ in engine },
+            makeWriter: { _, _ in
+                events.append("makeWriter")
+                return TestRecorderAudioWriter(events: events)
+            },
+            waitForManualStop: { _ in events.append("manualWait") }
+        )
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CaptainsLogUnusableFormat-\(UUID().uuidString)")
+        let output = folder.appendingPathComponent("audio/unusable.m4a")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        do {
+            try await Recorder.record(
+                to: output,
+                duration: nil,
+                deviceUID: nil,
+                stopTrigger: nil,
+                levelCallback: nil,
+                isPaused: { false },
+                operations: operations
+            )
+            try expect(false, "Expected unsupported input format to fail")
+        } catch {
+            guard case Recorder.RecorderError.unsupportedInputFormat = error else {
+                try expect(false, "Expected unsupportedInputFormat, got \(error)")
+                return
+            }
+        }
+        let recorded = events.snapshot()
+        try expect(!recorded.contains("makeWriter"))
+        try expect(!recorded.contains("start"))
+        try expect(!recorded.contains { $0.hasPrefix("install") })
+        try expect(FileManager.default.fileExists(atPath: output.path) == false)
+    }
+
+    await testAsync("Recorder: tap or engine start failure removes the partial output file") {
+        let events = LockedStringArray()
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CaptainsLogPartialOutput-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let runs: [(name: String, engine: TestRecorderAudioEngine)] = [
+            (
+                "install",
+                TestRecorderAudioEngine(
+                    events: events,
+                    installError: NSError(domain: "TestRecorderPartial", code: 31)
+                )
+            ),
+            (
+                "start",
+                TestRecorderAudioEngine(
+                    events: events,
+                    startError: NSError(domain: "TestRecorderPartial", code: 32)
+                )
+            ),
+        ]
+
+        for run in runs {
+            let url = folder.appendingPathComponent("\(run.name).m4a")
+            let operations = RecorderOperations(
+                listInputDevices: { [] },
+                makeEngine: { _ in run.engine },
+                makeWriter: { url, _ in
+                    try FileManager.default.createDirectory(
+                        at: url.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                    try expect(
+                        FileManager.default.createFile(atPath: url.path, contents: Data()),
+                        "The test writer must create the output file"
+                    )
+                    return TestRecorderAudioWriter(events: events)
+                },
+                waitForManualStop: { _ in events.append("manualWait") }
+            )
+
+            do {
+                try await Recorder.record(
+                    to: url,
+                    duration: nil,
+                    deviceUID: nil,
+                    stopTrigger: nil,
+                    levelCallback: nil,
+                    isPaused: { false },
+                    operations: operations
+                )
+                try expect(false, "Expected recording to fail")
+            } catch {
+                let code = run.name == "install" ? 31 : 32
+                let underlying = (error as? Recorder.RecorderError).flatMap { error -> NSError? in
+                    if case .engineStartFailed(let inner) = error { return inner as NSError }
+                    return nil
+                } ?? (error as NSError)
+                try expect(
+                    underlying.domain == "TestRecorderPartial" && underlying.code == code,
+                    "Expected the injected \(run.name) failure, got \(error)"
+                )
+            }
+            try expect(
+                FileManager.default.fileExists(atPath: url.path) == false,
+                "A failed recording must not leave an empty audio file"
+            )
+        }
     }
 
     await testAsync("Recorder: file write failures surface after the audio tap and engine are released") {

@@ -78,10 +78,15 @@ extension Recorder {
             operations.listInputDevices().first { $0.uid == uid }
         }
         let engine = try operations.makeEngine(selectedDevice)
+        let format = engine.inputFormat
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw Recorder.RecorderError.unsupportedInputFormat(
+                sampleRate: format.sampleRate, channelCount: format.channelCount)
+        }
         try recorderCaptureLifecycle.beginOperation(onlyIfIdle: true)
         let writer: any RecorderAudioWriter
-        do { writer = try operations.makeWriter(url, engine.inputFormat) }
-        catch { recorderCaptureLifecycle.endOperation(); throw error }
+        do { writer = try operations.makeWriter(url, format) }
+        catch { removePartialOutput(at: url); recorderCaptureLifecycle.endOperation(); throw error }
         var captureClosed = false
         func closeCapture() {
             guard !captureClosed else { return }
@@ -106,6 +111,8 @@ extension Recorder {
         } catch {
             engine.stop()
             engine.removeTap()
+            writer.finish()
+            removePartialOutput(at: url)
             closeCapture()
             throw error
         }
@@ -115,6 +122,8 @@ extension Recorder {
         } catch {
             engine.stop()
             engine.removeTap()
+            writer.finish()
+            removePartialOutput(at: url)
             closeCapture()
             throw Recorder.RecorderError.engineStartFailed(error)
         }
@@ -149,4 +158,10 @@ extension Recorder {
         if let error = tapError.value { throw error }
         if stopTrigger == nil { print("Saved to \(url.path)") }
     }
+}
+
+/// A recording that failed before capture started holds no audio; remove the
+/// header-only file so it is not queued for processing.
+private func removePartialOutput(at url: URL) {
+    try? FileManager.default.removeItem(at: url)
 }

@@ -24,6 +24,7 @@ let package = Package(
             dependencies: [
                 "llama",
                 "CSQLiteVec",
+                "CObjCException",
                 .product(name: "Hub", package: "swift-transformers"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),
@@ -39,6 +40,12 @@ let package = Package(
             name: "llama",
             url: "https://github.com/ggml-org/llama.cpp/releases/download/b11723/llama-b11723-xcframework.zip",
             checksum: "c3911a2dba69e68e87e0306090cd3999a642f8caaf29a7587e2d5685bce1a9f8"
+        ),
+        // Turns AVFoundation's Objective-C exceptions into Swift errors.
+        .target(
+            name: "CObjCException",
+            path: "Sources/CObjCException",
+            publicHeadersPath: "include"
         ),
         .target(
             name: "CSQLiteVec",

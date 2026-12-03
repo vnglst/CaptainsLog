@@ -1,4 +1,5 @@
 import AVFoundation
+import CObjCException
 import Foundation
 
 public struct AudioDevice: Identifiable, Hashable, Sendable {
@@ -20,8 +21,14 @@ private final class AVRecorderAudioEngine: RecorderAudioEngine, @unchecked Senda
         self.engine = engine
     }
 
+    // The hardware side of the input node. After switching to another device
+    // (e.g. AirPods in headset mode at 16 or 24 kHz) the node's output format can
+    // still report the previous device, and a tap with that format raises an
+    // Objective-C exception that Swift cannot catch.
+    private var hardwareFormat: AVAudioFormat { engine.inputNode.inputFormat(forBus: 0) }
+
     var inputFormat: RecorderAudioFormat {
-        let format = engine.inputNode.outputFormat(forBus: 0)
+        let format = hardwareFormat
         return RecorderAudioFormat(sampleRate: format.sampleRate, channelCount: format.channelCount)
     }
 
@@ -30,20 +37,26 @@ private final class AVRecorderAudioEngine: RecorderAudioEngine, @unchecked Senda
         handler: @escaping @Sendable (RecorderAudioBuffer) -> Void
     ) throws {
         let inputNode = engine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: format) { buffer, _ in
-            let frames = Int(buffer.frameLength)
-            var rms: Float?
-            if let data = buffer.floatChannelData?[0], frames > 0 {
-                rms = AudioLevel.rootMeanSquare(
-                    of: UnsafeBufferPointer(start: data, count: frames)
-                )
+        let format = hardwareFormat
+        var exception: NSError?
+        let installed = CLCatchObjCException({
+            inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: format) { buffer, _ in
+                let frames = Int(buffer.frameLength)
+                var rms: Float?
+                if let data = buffer.floatChannelData?[0], frames > 0 {
+                    rms = AudioLevel.rootMeanSquare(
+                        of: UnsafeBufferPointer(start: data, count: frames)
+                    )
+                }
+                handler(RecorderAudioBuffer(
+                    frameLength: frames,
+                    rootMeanSquare: rms,
+                    nativeBuffer: buffer
+                ))
             }
-            handler(RecorderAudioBuffer(
-                frameLength: frames,
-                rootMeanSquare: rms,
-                nativeBuffer: buffer
-            ))
+        }, &exception)
+        if !installed {
+            throw Recorder.RecorderError.tapRejected(exception?.localizedDescription ?? "unknown reason")
         }
     }
 
@@ -236,6 +249,8 @@ public enum Recorder {
     public enum RecorderError: LocalizedError {
         case engineStartFailed(Error)
         case missingNativeAudioBuffer
+        case unsupportedInputFormat(sampleRate: Double, channelCount: UInt32)
+        case tapRejected(String)
 
         public var errorDescription: String? {
             switch self {
@@ -243,6 +258,10 @@ public enum Recorder {
                 return "Failed to start audio engine: \(underlying.localizedDescription)"
             case .missingNativeAudioBuffer:
                 return "Audio buffer is unavailable to the native file writer."
+            case .unsupportedInputFormat(let sampleRate, let channelCount):
+                return "The input device reports an unusable audio format (\(Int(sampleRate)) Hz, \(channelCount) channels). Choose another input device."
+            case .tapRejected(let reason):
+                return "The input device could not be recorded (\(reason)). Choose another input device."
             }
         }
     }

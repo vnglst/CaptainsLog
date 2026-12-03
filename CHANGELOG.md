@@ -12,6 +12,8 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file.
+
 ## [0.10.3] - 2026-12-03
 
 - Build and publish releases entirely on this Mac (ADR-033): `make release` builds the archive, pushes, creates the GitHub release and updates the Homebrew cask and tap; `make release-publish` retries. The GitHub release workflow is removed.
