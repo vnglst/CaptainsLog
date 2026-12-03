@@ -20,7 +20,7 @@ SHA256 ?=
 # Directory timestamps also invalidate the app when source files are added or removed.
 DEV_INPUTS := Package.swift Package.resolved $(shell find Sources Vendor Packages/FixtureLibrary Resources -name .build -prune -o -name .swiftpm -prune -o -type f -print -o -type d -print)
 
-.PHONY: help build dev run website cli tests tests-unit tests-coverage tests-updates tests-release tests-evals tests-runtime tests-enrich tests-model tests-recorder tests-app-performance tests-startup tests-search-shutdown ui evals evals-review evals-list evals-pipeline evals-suites packaging release release-publish release-notes release-check release-cask icons clean
+.PHONY: help build dev run website cli tests tests-unit tests-coverage tests-updates tests-release tests-evals tests-runtime tests-enrich tests-model tests-recorder tests-app-performance tests-startup tests-search-shutdown pipeline-timings ui evals evals-review evals-list evals-pipeline evals-suites packaging release release-publish release-notes release-check release-cask icons clean
 
 help:
 	@printf '%s\n' \
@@ -38,7 +38,7 @@ help:
 	  'Release: BUMP=auto|patch|minor|major|version, ARGS=--dry-run|--no-publish' \
 	  '' \
 	  'Iteration: cli, tests-unit, tests-coverage, tests-updates, tests-release,' \
-	  'tests-evals, tests-runtime, tests-enrich, tests-model, tests-recorder, tests-app-performance, tests-search-shutdown, ui, evals-list,' \
+	  'tests-evals, tests-runtime, tests-enrich, tests-model, tests-recorder, tests-app-performance, tests-search-shutdown, pipeline-timings, ui, evals-list,' \
 	  'evals-pipeline, evals-suites, release-publish, release-notes, release-check, release-cask,' \
 	  'icons, clean. See scripts/README.md for options and safety limits.'
 
@@ -102,6 +102,9 @@ tests-search-shutdown:
 	@test -n "$(RUN_DIR)"
 	$(SWIFT) build -c debug
 	$(SWIFT) scripts/test-search-shutdown.swift "$$($(SWIFT) build -c debug --show-bin-path)/CaptainsLogApp" "$(RUN_DIR)" $(ARGS)
+
+pipeline-timings:
+	$(SWIFT) scripts/pipeline-timings.swift "$(LOG)"
 
 tests-recorder:
 	$(SWIFT) scripts/tooling.swift isolated-check $(SWIFT) scripts/tooling.swift test-recorder-hardware $(ARGS)

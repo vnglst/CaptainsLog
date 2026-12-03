@@ -14,6 +14,7 @@ entry. Git links provide the complete commit history for each release.
 
 - Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file.
 - Smaller app: the bundled llama runtime is arm64-only without SDK headers, and the executables are stripped. Debug symbols are kept outside the bundle in `dist/dSYMs/<version>`.
+- `make pipeline-timings LOG=...` summarizes per-stage timings from an isolated run's activity log.
 
 ## [0.10.3] - 2026-12-03
 

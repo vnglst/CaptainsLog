@@ -151,6 +151,7 @@ because they have their own process lifecycle or lightweight invocation.
 | Evaluations, review app, scoring, validation and their tests | [evaluation tools](../eval/tools/Sources/EvaluationTools), [review skills](../eval/skills) |
 | Landing page preview | [evaluation dispatcher](../eval/tools/Sources/EvaluationTools/Dispatch.swift), shared review HTTP server, [`website/`](../website) |
 | Coverage | [Coverage.swift](Sources/Tools/Coverage.swift) |
+| Pipeline stage timings from an isolated run's activity log | [pipeline-timings.swift](pipeline-timings.swift) |
 | Release preparation, notes, changelog checks and cask updates | [release.swift](release.swift); release fixtures: [ReleaseChecks.swift](Sources/Tools/ReleaseChecks.swift) |
 | Temporary config/data, subprocesses and file helpers | [ToolSupport](../Packages/ToolSupport/Sources/ToolSupport/Common.swift) |
 
