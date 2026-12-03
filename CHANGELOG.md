@@ -12,7 +12,13 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-03
+
 - Build and publish releases entirely on this Mac (ADR-033): `make release` builds the archive, pushes, creates the GitHub release and updates the Homebrew cask and tap; `make release-publish` retries. The GitHub release workflow is removed.
+
+### Release
+
+- Publish the 0.10.3 app/CLI archive and matching Homebrew cask version and checksum.
 
 ## [0.10.2] - 2026-12-03
 
@@ -449,7 +455,8 @@ entry. Git links provide the complete commit history for each release.
 
 - Make release tests work on clean runners without preinstalled inference models.
 
-[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/vnglst/CaptainsLog/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/vnglst/CaptainsLog/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/vnglst/CaptainsLog/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/vnglst/CaptainsLog/compare/v0.9.0...v0.10.0
