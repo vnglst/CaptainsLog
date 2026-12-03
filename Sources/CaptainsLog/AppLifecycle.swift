@@ -109,7 +109,7 @@ public final class AppLifecycle {
             parts.append(queue.isEmpty ? "Pausing processing…" : "Waiting for previous processing to stop…")
         }
         else if let stem = processingStem {
-            parts.append("\(processingStage.rawValue.capitalized)\(stageProgressSuffix(processingFraction)): \(stem)")
+            parts.append("\(processingStage.statusLabel)\(stageProgressSuffix(processingFraction)): \(LogTitle.label(from: stem))")
         } else if !queue.isEmpty && !modelsReady { parts.append("Waiting for local models") }
         if !queue.isEmpty { parts.append("\(queue.count) queued") }
         if parts.isEmpty { return processingMessage }
@@ -244,7 +244,7 @@ public final class AppLifecycle {
             guard worker == .running, processingStem == stem else { return }
             processingStage = Self.appStage(for: stage)
             processingFraction = fraction
-            processingMessage = "\(stage.rawValue.capitalized)..."
+            processingMessage = "\(stage.statusLabel)…"
         case .processingCompleted(let stem):
             failedEntries.removeValue(forKey: stem)
             runFailures.remove(stem)

@@ -534,7 +534,7 @@ struct SearchCommand: AsyncParsableCommand {
         }
         for (offset, result) in results.enumerated() {
             let title = cliHighlighted(
-                result.displayName.replacingOccurrences(of: "-", with: " "),
+                LogTitle.make(from: result.displayName),
                 terms: result.matchedTerms
             )
             let excerpt = cliHighlighted(result.excerpt, terms: result.matchedTerms)

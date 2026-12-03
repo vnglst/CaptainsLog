@@ -14,6 +14,14 @@ public enum AppStage: String {
     case enriching
     case done
     case error
+
+    /// Sentence-case label for status text, e.g. "Cleaning up".
+    var statusLabel: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+extension Pipeline.Stage {
+    /// Sentence-case label for status text, matching `AppStage.statusLabel`.
+    var statusLabel: String { self == .cleaning ? "Cleaning up" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 /// Central app state coordinating specialized managers. Provides unified interface for the UI.
@@ -545,6 +553,7 @@ struct LogEntry: Identifiable, Sendable {
     let stem: String
     let slug: String?
     let displayName: String
+    var title: String { LogTitle.make(from: displayName) }
     let path: String
     /// Every frontmatter field, in file order, for the detail view.
     var metadata = Frontmatter()

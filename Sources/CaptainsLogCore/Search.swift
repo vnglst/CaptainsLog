@@ -131,7 +131,7 @@ public actor SemanticSearch {
                 phase: .indexing,
                 completed: offset,
                 total: listings.count,
-                message: "Indexing \(listing.displayName.replacingOccurrences(of: "-", with: " "))"
+                message: "Indexing \(LogTitle.make(from: listing.displayName))"
             ))
 
             let content = try String(contentsOfFile: listing.latestPath, encoding: .utf8)

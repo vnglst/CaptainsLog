@@ -206,6 +206,15 @@ public final class ConfigManager {
         contextSaveTask = Self.debounced { [weak self] in self?.flushContextSave() }
     }
 
+    /// Set when the last write of personal context or corrections failed; the
+    /// unsaved text stays in the editor until a retry succeeds.
+    public private(set) var contextSaveError: String?
+
+    public func retryContextSave() {
+        scheduleContextSave()
+        flushContextSave()
+    }
+
     private func flushContextSave() {
         guard let task = contextSaveTask else { return }
         task.cancel()
@@ -220,7 +229,9 @@ public final class ConfigManager {
                 try cfg.writeCorrections(corrections)
                 savedCorrections = corrections
             }
+            contextSaveError = nil
         } catch {
+            contextSaveError = error.localizedDescription
             logWarning("Failed to save context files in \(cfg.contextDir().path): \(error.localizedDescription)")
         }
     }
@@ -233,6 +244,7 @@ public final class ConfigManager {
         defer { isReloadingContext = false }
         personalContext = cfg.readPersonalInfo() ?? ""
         corrections = Self.loadSpellingPairs(cfg)
+        contextSaveError = nil
         savedPersonalContext = personalContext
         savedCorrections = corrections
         contextFilesLoaded = true

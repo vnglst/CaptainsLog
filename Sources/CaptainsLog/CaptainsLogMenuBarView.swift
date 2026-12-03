@@ -34,7 +34,7 @@ public struct CaptainsLogMenuBarView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 42)
                 .foregroundStyle(FieldNotes.ColorToken.canvas)
-                .background(appState.isRecording ? FieldNotes.ColorToken.danger : FieldNotes.ColorToken.amber)
+                .background(FieldNotes.ColorToken.amber)
                 .clipShape(RoundedRectangle(cornerRadius: FieldNotes.Radius.control, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -44,12 +44,12 @@ public struct CaptainsLogMenuBarView: View {
             VStack(alignment: .leading, spacing: FieldNotes.Spacing.xs) {
                 if appState.isRecording {
                     HStack(spacing: FieldNotes.Spacing.xs) {
-                        Circle().fill(FieldNotes.ColorToken.danger).frame(width: 7, height: 7)
+                        Circle().fill(FieldNotes.ColorToken.amber).frame(width: 7, height: 7)
                         Text(recordingLabel)
                             .font(FieldNotes.Typography.body(13, weight: .medium))
                             .monospacedDigit()
                     }
-                    .foregroundStyle(FieldNotes.ColorToken.danger)
+                    .foregroundStyle(FieldNotes.ColorToken.amber)
                 }
                 HStack(spacing: FieldNotes.Spacing.xs) {
                     if appState.lifecycle.showsProgress {

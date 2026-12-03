@@ -13,6 +13,10 @@ entry. Git links provide the complete commit history for each release.
 ## [Unreleased]
 
 - Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file. Switching back from AirPods to the built-in microphone no longer fails to start recording, newly connected input devices appear without restarting the app, an earlier failed recording no longer shows a finished processing run as an error, and a run that ends with failed logs says "Done, N failed". The activity log now records the cause of a failed recording, without its message.
+- Logs show readable titles instead of file names in the list, detail view, search and status text. Rows no longer repeat their status, unprocessed rows say why they have no note, and paused or failed logs have Resume or Retry on the row with the full error under Details.
+- The status bar offers one action that fits the state: Pause processing, Process pending, Resume processing, Retry, Retry download, or none while recording or while models download. A paused queue says how many logs are waiting.
+- Recording: Stop is amber instead of red, and Resume is the main control while paused. ⌘R and ⌘⇧P are in a new Recording menu and work on every screen, and the recording controls stay visible on every screen while recording.
+- Reprocess and Clear activity log ask for confirmation, and a failed save in Context is shown with Retry.
 - Smaller app: the bundled llama runtime is arm64-only without SDK headers, and the executables are stripped. Debug symbols are kept outside the bundle in `dist/dSYMs/<version>`.
 - `make pipeline-timings LOG=...` summarizes per-stage timings from an isolated run's activity log.
 

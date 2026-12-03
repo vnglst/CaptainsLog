@@ -2089,19 +2089,19 @@ func runCoreCoverageTests() {
         }
 
         let active = EntryRowBehavior(entry: entry(stage: .cleaning, isActive: true))
-        try expect(active.status == .active("Cleaning"), "active stage should be shown")
-        try expect(active.compactStatusLabel == "LIVE", "active row should show LIVE")
+        try expect(active.status == .active("Cleaning up"), "active stage should be shown")
+        try expect(active.waitingNote != nil, "active row without a note should explain the empty summary")
         try expect(!active.canOpen && !active.canResume, "active row should not expose completed or retry actions")
 
         let paused = EntryRowBehavior(entry: entry(stage: .transcribing))
         try expect(paused.status == .paused, "inactive unfinished entry should be paused")
-        try expect(paused.compactStatusLabel == "PAUSED", "paused row should show PAUSED")
+        try expect(paused.waitingNote == "Not processed yet", "paused row should say it has no note yet")
         try expect(paused.canResume && paused.resumeTitle == "Resume processing", "paused row should offer resume")
         try expect(!paused.canOpen, "paused row should not expose completed actions")
 
         let failed = EntryRowBehavior(entry: entry(stage: .cleaning, error: "fixture failure"))
         try expect(failed.status == .failed, "error should take status precedence over paused")
-        try expect(failed.compactStatusLabel == "ERROR" && failed.isFailure, "failed row should show its error status")
+        try expect(failed.isFailure && failed.waitingNote == nil, "failed row should show its error instead of a waiting note")
         try expect(failed.canResume && failed.resumeTitle == "Retry processing", "failed row should offer retry")
         try expect(!failed.canOpen, "failed row should not expose completed actions")
 
@@ -2110,12 +2110,14 @@ func runCoreCoverageTests() {
         try expect(completed.canOpen, "done entries should open")
         try expect(completed.canReprocess && !active.canReprocess && !paused.canReprocess && !failed.canReprocess)
         try expect(!completed.canResume && completed.resumeTitle == nil, "done entries should not resume")
+        let failedReprocess = EntryRowBehavior(entry: entry(stage: .done, error: "fixture failure"))
+        try expect(!failedReprocess.canResume, "A finished note whose reprocess failed is rerun through Reprocess, not a no-op Retry")
         try expect(completed.canRevealInFinder, "non-empty path should be revealable")
 
         var waiting = entry(stage: .done)
         waiting.isQueued = true
         let queued = EntryRowBehavior(entry: waiting)
-        try expect(queued.status == .queued && queued.compactStatusLabel == "QUEUED",
+        try expect(queued.status == .queued,
                    "A queued Reprocess must be visible while its existing outputs are preserved")
         try expect(queued.canOpen && !queued.canResume && !queued.canReprocess,
                    "Existing output remains readable, but queued work cannot be submitted again")
@@ -2173,6 +2175,14 @@ func runCoreCoverageTests() {
         try expect(!paused.showsAudioLevel)
     }
 
+    test("LogTitle: file names become readable titles without the date") {
+        try expect(LogTitle.make(from: "2025-01-15-work-week-review") == "Work week review")
+        try expect(LogTitle.make(from: "2025-01-16-0900") == LogTitle.untitled, "a time-only stem has no title yet")
+        try expect(LogTitle.label(from: "2025-01-16-0900") == "Recording from 2025-01-16 09:00")
+        try expect(LogTitle.make(from: "darmok-notes") == "Darmok notes", "names without a date keep every word")
+        try expect(LogTitle.make(from: "2025-01-15-0730-tamarian-phrases") == "Tamarian phrases")
+    }
+
     test("Queue strip behavior: processing pauses; an idle queue offers pending work") {
         let processing = QueueStripBehavior(isProcessing: true, statusMessage: "Cleaning up", pendingCount: 3)
         try expect(processing.action == .pause && processing.statusLabel == "Cleaning up")
@@ -2186,9 +2196,35 @@ func runCoreCoverageTests() {
                    "Model setup must stay visible without offering an empty processing action")
 
         let failed = QueueStripBehavior(isProcessing: false, statusMessage: "Download failed",
-                                       pendingCount: 3, hasActivity: true)
-        try expect(failed.action == .processPending && failed.statusLabel == "Download failed",
-                   "Pending logs must not hide the notification or its retryable error")
+                                       pendingCount: 3, hasActivity: true, modelSetup: .failed)
+        try expect(failed.action == .retryDownload && failed.statusLabel == "Download failed",
+                   "A failed model download offers only its retry, not processing that cannot run")
+
+        let preparing = QueueStripBehavior(isProcessing: false, statusMessage: "Downloading Voxtral",
+                                           pendingCount: 3, hasActivity: true, modelSetup: .preparing)
+        try expect(preparing.action == nil, "Pending logs cannot be processed before the models are ready")
+
+        let recording = QueueStripBehavior(isProcessing: false, statusMessage: "Recording", pendingCount: 2,
+                                           hasActivity: true, isRecording: true)
+        try expect(recording.action == nil, "Processing is not offered while a recording is running")
+
+        let onlyFailures = QueueStripBehavior(isProcessing: false, statusMessage: "Processing failed. Retry available.",
+                                              pendingCount: 1, hasActivity: true, failedCount: 1)
+        try expect(onlyFailures.action == .retryFailed, "A failed batch offers Retry where the strip says retry is available")
+
+        let paused = QueueStripBehavior(isProcessing: false, statusMessage: "Paused", pendingCount: 1, hasActivity: true)
+        try expect(paused.action == .resume && paused.statusLabel == "Processing paused · 1 log waiting",
+                   "A paused queue says what is still waiting and how to continue")
+
+        let drained = QueueStripBehavior(isProcessing: false, statusMessage: "Paused", pendingCount: 2)
+        try expect(drained.action == .resume && drained.statusLabel == "Processing paused · 2 logs waiting",
+                   "The paused label survives after processing has fully stopped")
+
+        let scheduledWithoutModels = QueueStripBehavior(isProcessing: false, statusMessage: "Download failed",
+                                                        pendingCount: 1, hasScheduledWork: true,
+                                                        hasActivity: true, modelSetup: .failed)
+        try expect(scheduledWithoutModels.action == .retryDownload,
+                   "Scheduled logs must not hide the retry for the models they are waiting on")
     }
 
     test("Field Notes: entry Markdown keeps explicit line breaks") {
@@ -2522,7 +2558,7 @@ func runCoordinatorCoverageTests() async {
                    "A serial preview must display exactly one LIVE row and all other pending rows as QUEUED")
         try expect(active.first?.stem == state.processingStem && active.first?.stage == .cleaning)
         try expect(queued.allSatisfy { EntryRowBehavior(entry: $0).status == .queued && !$0.isActive })
-        try expect(state.statusMessage.contains("Cleaning Up:") && state.statusMessage.contains("2 queued"),
+        try expect(state.statusMessage.contains("Cleaning up:") && state.statusMessage.contains("2 queued"),
                    "The shared preview summary must agree with the active row and visible queue")
     }
 
@@ -3124,11 +3160,11 @@ func runCoordinatorCoverageTests() async {
             state.reprocessEntry(stem: stems[1])
             state.reprocessEntry(stem: stems[1])
             let secondHasOutputsWhileQueued = fm.fileExists(atPath: root.appendingPathComponent(".pipeline/01-transcribed/\(stems[1]).md").path)
-            let queuedLabel = state.allEntries.first { $0.stem == stems[1] }.map { EntryRowBehavior(entry: $0).compactStatusLabel }
+            let queuedLabel = state.allEntries.first { $0.stem == stems[1] }.map { EntryRowBehavior(entry: $0).status }
             let serialized = calls.snapshot() == [stems[0]]
             continuation.resume()
             for _ in 0..<500 where coordinator.hasScheduledWork { try await Task.sleep(for: .milliseconds(1)) }
-            try expect(queuedLabel == "QUEUED", "Accepted Reprocess should be visibly queued")
+            try expect(queuedLabel == .queued, "Accepted Reprocess should be visibly queued")
             try expect(activePreserved, "A rejected Reprocess must preserve the current worker and its progress")
             try expect(secondHasOutputsWhileQueued == (mode == "batch"), "Accepted Reprocess must clear outputs immediately; an already queued batch request remains unchanged (\(mode))")
             try expect(serialized && calls.snapshot() == stems, "Queued Reprocess must run once after the first finishes")
@@ -4738,9 +4774,9 @@ func runTests() async {
         lifecycle.send(.workerStarted)
         lifecycle.send(.processingStarted(stem))
         lifecycle.send(.processingProgress(stem, .transcribing, 0.416))
-        try expect(lifecycle.statusMessage.contains("Transcribing 41%: \(stem)"), lifecycle.statusMessage)
+        try expect(lifecycle.statusMessage.contains("Transcribing 41%: \(LogTitle.label(from: stem))"), lifecycle.statusMessage)
         lifecycle.send(.processingProgress(stem, .cleaning))
-        try expect(lifecycle.processingFraction == nil && lifecycle.statusMessage.contains("Cleaning Up: \(stem)"),
+        try expect(lifecycle.processingFraction == nil && lifecycle.statusMessage.contains("Cleaning up: \(LogTitle.label(from: stem))"),
                    lifecycle.statusMessage)
         lifecycle.send(.processingProgress(stem, .transcribing, 0.5))
         lifecycle.send(.processingCompleted(stem))

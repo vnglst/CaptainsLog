@@ -137,6 +137,7 @@ struct CaptainsLogApp: App {
         .defaultSize(width: 840, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
+            RecordingCommands(appState: appState)
             CommandGroup(after: .windowArrangement) {
                 Button("Minimize to Menu Bar") {
                     NSApplication.shared.hide(nil)

@@ -55,8 +55,11 @@ public struct FieldNotesContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The list reserves room for the dock itself; other screens get it here.
+                    .padding(.bottom, appState.isRecording && !(section == .entries && selectedEntry == nil) ? 104 : 0)
 
-                    if section == .entries && selectedEntry == nil {
+                    // An active recording keeps its controls on every screen.
+                    if (section == .entries && selectedEntry == nil) || appState.isRecording {
                         FieldNotesRecordDock()
                             .frame(maxWidth: 1040)
                             .padding(.horizontal, FieldNotes.Spacing.xl)
@@ -442,7 +445,10 @@ private struct FieldNotesEntriesView: View {
             statusMessage: appState.statusMessage,
             pendingCount: appState.pendingEntries.count,
             hasScheduledWork: appState.lifecycle.hasScheduledWork,
-            hasActivity: appState.lifecycle.hasActivity || appState.errorMessage != nil
+            hasActivity: appState.lifecycle.hasActivity || appState.errorMessage != nil,
+            isRecording: appState.isRecording,
+            modelSetup: queueModelSetup,
+            failedCount: appState.pendingEntries.count { appState.processing.failureMessage(for: $0.stem) != nil }
         )
         return HStack(spacing: FieldNotes.Spacing.s) {
             if appState.lifecycle.showsProgress {
@@ -458,19 +464,28 @@ private struct FieldNotesEntriesView: View {
                     .foregroundStyle(FieldNotes.ColorToken.secondaryText)
                     .fixedSize()
             }
-            if case .error = appState.modelState {
-                FieldNotesButton(title: "Retry download", kind: .secondary) { appState.ensureModelsDownloaded() }
-            }
-            if behavior.action == .pause {
-                FieldNotesButton(title: "Pause", kind: .secondary) { appState.pauseProcessing() }
-            } else if behavior.action == .processPending {
-                FieldNotesButton(title: "Process pending", kind: .primary) { appState.batchResumePending() }
+            if let action = behavior.action {
+                FieldNotesButton(title: action.title, kind: action.isPrimary ? .primary : .secondary) {
+                    switch action {
+                    case .pause: appState.pauseProcessing()
+                    case .processPending, .resume, .retryFailed: appState.batchResumePending()
+                    case .retryDownload: appState.ensureModelsDownloaded()
+                    }
+                }
             }
         }
         .padding(.horizontal, FieldNotes.Spacing.xl)
         .padding(.vertical, FieldNotes.Spacing.s)
         .background(FieldNotes.ColorToken.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(FieldNotes.ColorToken.stroke).frame(height: 1) }
+    }
+
+    private var queueModelSetup: QueueStripModelSetup {
+        switch appState.modelState {
+        case .ready: .ready
+        case .error: .failed
+        default: .preparing
+        }
     }
 
     private var notificationState: FieldNotesStatus.State {
@@ -598,7 +613,7 @@ private struct FieldNotesSearchResultRow: View {
                             .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
                     }
                     Text(highlighted(
-                        result.displayName.replacingOccurrences(of: "-", with: " "),
+                        LogTitle.make(from: result.displayName),
                         baseFont: FieldNotes.Typography.body(16, weight: .semibold),
                         highlightFont: FieldNotes.Typography.body(16, weight: .bold),
                         baseColor: FieldNotes.ColorToken.primaryText
@@ -629,7 +644,7 @@ private struct FieldNotesSearchResultRow: View {
             Rectangle().fill(FieldNotes.ColorToken.stroke.opacity(0.7)).frame(height: 1)
         }
         .onHover { isHovered = $0 }
-        .accessibilityLabel("Search result \(rank), \(result.displayName)")
+        .accessibilityLabel("Search result \(rank), \(LogTitle.make(from: result.displayName))")
         .accessibilityHint("Opens this log")
     }
 
@@ -666,24 +681,21 @@ private struct FieldNotesEntryRow: View {
     @Binding var deleteTarget: LogEntry?
     let onSelect: () -> Void
     @CLState private var isHovered = false
+    @CLState private var showsErrorDetails = false
+    @CLState private var reprocessStart: Pipeline.Stage?
 
     private var behavior: EntryRowBehavior { EntryRowBehavior(entry: entry) }
 
     var body: some View {
         HStack(alignment: .top, spacing: FieldNotes.Spacing.m) {
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(entry.recordingTime ?? "—")
-                    .font(FieldNotes.Typography.metadata(11, weight: .medium))
-                    .foregroundStyle(FieldNotes.ColorToken.secondaryText)
-                Text(behavior.compactStatusLabel)
-                    .font(FieldNotes.Typography.metadata(9))
-                    .foregroundStyle(behavior.isFailure ? FieldNotes.ColorToken.danger : FieldNotes.ColorToken.tertiaryText)
-            }
-            .frame(width: 56, alignment: .trailing)
+            Text(entry.recordingTime ?? "—")
+                .font(FieldNotes.Typography.metadata(11, weight: .medium))
+                .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+                .frame(width: 56, alignment: .trailing)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: FieldNotes.Spacing.s) {
-                    Text(entry.displayName)
+                    Text(entry.title)
                         .font(FieldNotes.Typography.body(16, weight: .semibold))
                         .foregroundStyle(FieldNotes.ColorToken.primaryText)
                         .lineLimit(1)
@@ -697,6 +709,12 @@ private struct FieldNotesEntryRow: View {
                             .font(FieldNotes.Typography.metadata(11))
                             .foregroundStyle(FieldNotes.ColorToken.danger)
                             .lineLimit(2)
+                            .help(error)
+                    } else if let note = behavior.waitingNote {
+                        Text(note)
+                            .font(FieldNotes.Typography.body(13))
+                            .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
+                            .lineLimit(1)
                     } else if let summary = entry.summary, !summary.isEmpty {
                         Text(summary)
                             .font(FieldNotes.Typography.body(13))
@@ -711,9 +729,34 @@ private struct FieldNotesEntryRow: View {
                     if behavior.canOpen {
                         FieldNotesCategoryMarker(category: entry.category)
                     }
+                    if behavior.canResume, let title = behavior.resumeTitle {
+                        Button {
+                            appState.resumeProcessing(stem: entry.stem)
+                        } label: {
+                            Label(title, systemImage: "arrow.clockwise")
+                                .font(FieldNotes.Typography.body(12, weight: .semibold))
+                                .foregroundStyle(FieldNotes.ColorToken.amber)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(title) for \(entry.title)")
+                    }
+                    if let error = entry.processingError {
+                        Button("Details") { showsErrorDetails = true }
+                            .buttonStyle(.plain)
+                            .font(FieldNotes.Typography.body(12))
+                            .foregroundStyle(FieldNotes.ColorToken.secondaryText)
+                            .popover(isPresented: $showsErrorDetails, arrowEdge: .bottom) {
+                                Text(error)
+                                    .font(FieldNotes.Typography.metadata(12))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: 420, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(FieldNotes.Spacing.m)
+                            }
+                    }
                     if !entry.tags.isEmpty {
                         Text(entry.tags.prefix(3).map { "#\($0)" }.joined(separator: "   "))
-                            .font(FieldNotes.Typography.metadata(10))
+                            .font(FieldNotes.Typography.metadata(11))
                             .foregroundStyle(FieldNotes.ColorToken.tertiaryText)
                             .lineLimit(1)
                     }
@@ -730,7 +773,7 @@ private struct FieldNotesEntryRow: View {
                         if behavior.canReprocess {
                             Menu("Reprocess") {
                                 ForEach(Pipeline.reprocessStarts, id: \.self) { stage in
-                                    Button(reprocessTitle(stage)) { appState.reprocessEntry(stem: entry.stem, from: stage) }
+                                    Button(reprocessTitle(stage) + "…") { reprocessStart = stage }
                                 }
                             }
                             .disabled(!appState.canReprocessEntry(stem: entry.stem))
@@ -745,7 +788,7 @@ private struct FieldNotesEntryRow: View {
                     }
                     .menuStyle(.borderlessButton)
                     .opacity(isHovered ? 1 : 0.7)
-                    .accessibilityLabel("Actions for \(entry.displayName)")
+                    .accessibilityLabel("Actions for \(entry.title)")
                 }
             }
             .frame(height: 92, alignment: .top)
@@ -764,6 +807,17 @@ private struct FieldNotesEntryRow: View {
         .accessibilityAddTraits(behavior.canOpen ? .isButton : [])
         .accessibilityAction(named: "Open enriched entry") {
             if behavior.canOpen { onSelect() }
+        }
+        .confirmationDialog(
+            "Reprocess ‘\(entry.title)’?",
+            isPresented: Binding(get: { reprocessStart != nil }, set: { if !$0 { reprocessStart = nil } }),
+            presenting: reprocessStart
+        ) { stage in
+            Button("Reprocess") { appState.reprocessEntry(stem: entry.stem, from: stage) }
+            Button("Cancel", role: .cancel) {}
+        } message: { stage in
+            let summary = reprocessSummary(stage, oneLog: true)
+            Text("Keeps the \(summary.kept). Deletes the \(summary.deleted) for this log right away; the note returns when processing finishes.")
         }
         .animation(.easeOut(duration: 0.12), value: isHovered)
     }
@@ -895,7 +949,7 @@ private struct FieldNotesEntryDetailView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: FieldNotes.Spacing.m) {
-            Text(entry.displayName)
+            Text(entry.title)
                 .font(FieldNotes.Typography.title(28))
                 .foregroundStyle(FieldNotes.ColorToken.primaryText)
                 .textSelection(.enabled)
@@ -1223,9 +1277,14 @@ private struct FieldNotesRecordDock: View {
                 }
             } label: {
                 ZStack {
-                    Circle().fill(behavior.primaryAction == .stop ? FieldNotes.ColorToken.danger : FieldNotes.ColorToken.amber)
+                    // Never red: red is reserved for failures and deletion. While paused,
+                    // Stop steps back so Resume carries the accent.
+                    let isPaused = behavior.pauseAction == .resume
+                    Circle().fill(isPaused ? FieldNotes.ColorToken.raisedSurface : FieldNotes.ColorToken.amber)
                     if behavior.primaryAction == .stop {
-                        RoundedRectangle(cornerRadius: 4).fill(FieldNotes.ColorToken.canvas).frame(width: 17, height: 17)
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(isPaused ? FieldNotes.ColorToken.amber : FieldNotes.ColorToken.canvas)
+                            .frame(width: 17, height: 17)
                     } else {
                         Circle().fill(FieldNotes.ColorToken.canvas).frame(width: 21, height: 21)
                     }
@@ -1233,7 +1292,6 @@ private struct FieldNotesRecordDock: View {
                 .frame(width: 56, height: 56)
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("r", modifiers: .command)
             .accessibilityLabel(behavior.primaryAction == .stop ? "Stop recording" : "Start recording")
             .accessibilityHint(behavior.primaryAction == .stop ? "Saves this note and begins processing it." : "Starts a new voice note.")
             .disabled(appState.lifecycle.recording == .finishing ||
@@ -1247,13 +1305,13 @@ private struct FieldNotesRecordDock: View {
                         appState.pauseRecording()
                     }
                 } label: {
+                    // While paused, Resume is the likely next step, so it takes the accent.
                     Image(systemName: pauseAction == .resume ? "play.fill" : "pause.fill")
-                        .foregroundStyle(FieldNotes.ColorToken.primaryText)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(FieldNotes.ColorToken.raisedSurface))
+                        .foregroundStyle(pauseAction == .resume ? FieldNotes.ColorToken.canvas : FieldNotes.ColorToken.primaryText)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(pauseAction == .resume ? FieldNotes.ColorToken.amber : FieldNotes.ColorToken.raisedSurface))
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut("p", modifiers: [.command, .shift])
                 .accessibilityLabel(pauseAction == .resume ? "Resume recording" : "Pause recording")
             }
 
@@ -1332,6 +1390,15 @@ private struct FieldNotesContextView: View {
                 }
                 .padding(.bottom, 8)
 
+                if let error = appState.config.contextSaveError {
+                    HStack(spacing: FieldNotes.Spacing.s) {
+                        FieldNotesStatus(state: .failed, label: "Couldn’t save changes. Your text is kept here.")
+                            .help(error)
+                        Spacer()
+                        FieldNotesButton(title: "Retry", kind: .primary) { appState.config.retryContextSave() }
+                    }
+                }
+
                 section("Writing context") {
                     fieldLabel("Personal context")
                     FieldNotesTextEditor(text: $state.personalContext,
@@ -1399,6 +1466,7 @@ private struct FieldNotesSettingsView: View {
     @CLState private var activeEngine: TranscriptionEngine?
     @CLState private var modelList: [ModelStorage.Model] = []
     @CLState private var activityMessage = ""
+    @CLState private var confirmsClearActivityLog = false
 
     var body: some View {
         @Bindable var state = appState
@@ -1629,18 +1697,28 @@ private struct FieldNotesSettingsView: View {
                             : "Copied \(lines) line\(lines == 1 ? "" : "s") to the clipboard."
                     }
                 }
-                FieldNotesButton(title: "Clear", kind: .secondary) {
-                    Task {
-                        let result = await Task.detached(priority: .utility) { Result { try ActivityLog.clear() } }.value
-                        switch result {
-                        case .success: activityMessage = "Activity log cleared."
-                        case .failure(let error): activityMessage = error.localizedDescription
-                        }
-                    }
+                FieldNotesButton(title: "Clear activity log…", kind: .secondary) {
+                    confirmsClearActivityLog = true
+                }
+                .confirmationDialog("Clear the activity log?", isPresented: $confirmsClearActivityLog) {
+                    Button("Clear", role: .destructive) { clearActivityLog() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes every recorded step. It can’t be undone.")
                 }
             }
             helper(activityMessage)
                 .opacity(activityMessage.isEmpty ? 0 : 1)
+        }
+    }
+
+    private func clearActivityLog() {
+        Task {
+            let result = await Task.detached(priority: .utility) { Result { try ActivityLog.clear() } }.value
+            switch result {
+            case .success: activityMessage = "Activity log cleared."
+            case .failure(let error): activityMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1829,7 +1907,7 @@ private struct FieldNotesDeleteDialog: View {
         VStack(spacing: FieldNotes.Spacing.l) {
             Image(systemName: "trash").font(.system(size: 28)).foregroundStyle(FieldNotes.ColorToken.danger)
             Text("Move to Trash?").font(FieldNotes.Typography.title(22)).foregroundStyle(FieldNotes.ColorToken.primaryText)
-            Text("All files for ‘\(entry.displayName)’ will be moved to the Trash. You can recover them from there.").font(FieldNotes.Typography.body(13)).foregroundStyle(FieldNotes.ColorToken.secondaryText).multilineTextAlignment(.center)
+            Text("All files for ‘\(entry.title)’ will be moved to the Trash. You can recover them from there.").font(FieldNotes.Typography.body(13)).foregroundStyle(FieldNotes.ColorToken.secondaryText).multilineTextAlignment(.center)
             HStack { FieldNotesButton(title: "Cancel", kind: .secondary) { dismiss() }; FieldNotesButton(title: "Move to Trash", kind: .destructive) { onConfirm(); dismiss() } }
         }
         .padding(FieldNotes.Spacing.xxl).frame(width: 420).background(FieldNotes.ColorToken.surface).preferredColorScheme(.dark)
