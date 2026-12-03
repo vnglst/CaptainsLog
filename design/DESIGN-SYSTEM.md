@@ -78,7 +78,7 @@ The recording dock is fixed above the bottom edge and never changes the surround
 
 ### Navigation
 
-Use plain-language labels: **Entries**, **In progress**, **Projects** (only when implemented), **Archive**, and **Settings**. The active item has a low-contrast raised surface and an amber icon or short left indicator; do not fill whole navigation cells with amber.
+The app has three destinations: **Logs**, **Context** (personal context, name and term corrections, categories) and **Settings**. The active item has a low-contrast raised surface and an amber icon or short left indicator; do not fill whole navigation cells with amber.
 
 The app mark is a compact amber waveform in a circle or rounded square. It is the only brand ornament needed.
 
@@ -88,13 +88,13 @@ The app mark is a compact amber waveform in a circle or rounded square. It is th
 
 An entry row contains, in scanning order:
 
-1. Time or relative date in a fixed mono gutter.
-2. Human-readable title.
-3. One or two lines of summary, if processing is complete.
-4. Audio ruler, duration, and up to three tags.
-5. A quiet status at the trailing edge: green dot + `Processed`, amber text + active stage, or rust error message.
+1. Recording time in a fixed mono gutter. The status is not repeated here.
+2. Human-readable title: the name stage's slug without the date (`Work week review`). Logs without a name yet show `Untitled recording`; status text refers to them as `Recording from <date> <time>`. Never show the file name.
+3. Two lines of summary when processing is complete. Otherwise one quiet line that says why there is no note (`Not processed yet`, `Waiting for processing`), or the rust error message for a failed log.
+4. Category marker and up to three tags; a paused or failed log shows its `Resume processing` or `Retry processing` action here instead, plus `Details` for the full error.
+5. A quiet status at the trailing edge: green dot + `Processed`, amber text + active stage, or rust `Needs attention`.
 
-Use an ellipsis/context menu for secondary actions: Reveal in Finder, Resume/Retry, Reprocess from audio, Move to Trash. Hover may reveal the menu affordance, but it must remain keyboard-accessible.
+Rows keep a fixed height. Use an ellipsis menu for secondary actions: Reveal in Finder, Resume/Retry, Reprocess, Move to Trash. Reprocess and Move to Trash ask for confirmation that names the log and says what is kept and removed. Hover may reveal the menu affordance, but it must remain keyboard-accessible.
 
 ### Processing stepper
 
@@ -105,7 +105,20 @@ Processing is currently `Transcribe → Clean → Categorize → Name → Enrich
 - Paused: neutral state with one `Resume` action.
 - Failed: rust error with concise message and `Retry`.
 
-The batch queue is a small status strip above entries, not a permanent dashboard.
+The batch queue is a small status strip above entries, not a permanent dashboard. It shows one status and at most one action, the one that moves the state forward:
+
+| State | Status | Action |
+| --- | --- | --- |
+| Processing | Stage, progress and log title | `Pause processing` (secondary) |
+| Logs waiting | `1 log waiting` / `N logs waiting` | `Process pending` |
+| Paused by the user | `Processing paused · N logs waiting` | `Resume processing` |
+| Only failed logs waiting | `Processing failed. Retry available.` | `Retry` |
+| Run finished with failures | `Done, N failed. Retry available.` | `Process pending` or `Retry` |
+| Models downloading | Model and percentage | none |
+| Model download failed | Rust error | `Retry download` |
+| Recording | `Recording` / `Recording paused` | none |
+
+Status labels use sentence case (`Cleaning up`, not `Cleaning Up`).
 
 ### Recording dock
 
@@ -114,11 +127,21 @@ The dock has four states and retains its footprint in all of them.
 | State | Main control | Label | Secondary control |
 | --- | --- | --- | --- |
 | Ready | Amber record circle | `Ready to record` | Device selector |
-| Recording | Amber stop square | `Recording · mm:ss` + live waveform | Pause |
-| Paused | Amber resume/play control | `Paused · mm:ss` | Stop |
+| Recording | Amber stop circle | `Recording · mm:ss` + live waveform | Pause |
+| Paused | Stop steps back to a raised circle; Resume becomes the amber control | `Paused · mm:ss` | Stop |
 | Models unavailable | Disabled control | `Preparing models…` | Progress/help |
 
-Use `⌘R` to start/stop and `⌘⇧P` to pause/resume. Show the shortcut as quiet mono help, never as the primary label.
+Stop is never red: red is reserved for failures and deletion.
+
+`⌘R` (start/stop) and `⌘⇧P` (pause/resume) live in the app's Recording menu, so they work on every screen. While a recording runs, the dock stays visible on every screen, including log detail, Context and Settings. Show the shortcut as quiet mono help, never as the primary label. Other shortcuts: `⌘[` returns from a log to the list, `⌘⇧M` minimizes to the menu bar.
+
+### Search and category filter
+
+The search field and an `All categories` menu sit above the list. Search has five states, each a centred icon, title and one sentence: preparing (`Preparing smart search`), indexing with a count, searching, no matches (`No matching logs`), and stopped with a `Try again` action. Results show the log title, match type and excerpt, most relevant first.
+
+### Menu bar panel
+
+The menu bar panel repeats the recording control and the processing status for use without the main window. It follows the same state and colour rules as the dock and the status strip.
 
 ### Device selector
 
@@ -126,17 +149,32 @@ The selected microphone name is visible in the dock. Clicking opens a 220–280 
 
 ### Settings fields
 
-Use stacked section cards with plain-language helper text:
+Use stacked section cards with plain-language helper text. Settings and Context save automatically; a failed save shows `Couldn’t save changes` with `Retry` and keeps the text in place.
 
 - **Storage:** folder, entry count, Choose folder, Reveal in Finder.
 - **Personal context:** long text area, 2,000-character counter, explicit note that it informs cleanup.
 - **Name and term corrections:** multiline source → replacement rules, with a small example.
-- **Audio input:** selected device and Refresh devices.
+- **Audio input:** selected device and Refresh devices. Devices that connect or disconnect appear without a refresh.
+- **Activity log:** copy for problem reports; `Clear activity log…` asks for confirmation.
 - **Models:** readiness only. The current app manages model paths and identifiers through the CLI, so the UI must point there rather than imply unsupported in-app editing.
 
 ## Screen reference set
 
-These screenshots are conceptual references, not implementation screenshots. The app already implements entry search and selected-entry detail alongside the list, processing controls, recording, device selection, onboarding, deletion, and settings. Audio playback and project collections remain planned. Some images show illustrative paths, counts, device names, or version text; review them before publishing as product screenshots.
+### Current app
+
+Captured from the isolated UI harness (`make ui ARGS=<fixture>`) with synthetic data:
+
+| Logs | Failed log | Processing |
+| --- | --- | --- |
+| ![Logs](screens/current/logs.png) | ![Failed](screens/current/failed.png) | ![Processing](screens/current/processing.png) |
+| **Recording paused** | **Model download failed** | **Search results** |
+| ![Recording paused](screens/current/recording-paused.png) | ![Model error](screens/current/model-error.png) | ![Search](screens/current/search-results.png) |
+
+![Settings](screens/current/settings.png)
+
+### Concept references
+
+The screenshots below are conceptual references, not implementation screenshots. The app already implements entry search and selected-entry detail alongside the list, processing controls, recording, device selection, onboarding, deletion, and settings. Project collections remain planned. Some images show illustrative paths, counts, device names, or version text; review them before publishing as product screenshots.
 
 ### 1. Main workspace — selected entry
 
@@ -194,10 +232,10 @@ Destructive work uses a confirmation dialog that names the entry, states that al
 This document defines the target experience, not a claim that every pictured element exists today. The current codebase already provides:
 
 - first-launch data-folder setup;
-- Whisper and Qwen readiness/download state;
+- Voxtral, Qwen and search model readiness/download state;
 - recording, pause/resume, input-device selection, and level metering;
 - resumable processing, batch resume, individual retry, and reprocess;
-- entry summaries/tags/date grouping, Finder reveal, and Trash-based deletion;
+- entry summaries/tags/date grouping, category filter, search, saved-audio playback, Finder reveal, and Trash-based deletion;
 - storage, personal context, and correction settings.
 
-Planned work implied by the reference set: audio playback and richer collections. Search and selected-entry detail are implemented; continue to verify those interactions during native UI acceptance.
+Planned work implied by the reference set: richer collections. Search and selected-entry detail are implemented; continue to verify those interactions during native UI acceptance.
