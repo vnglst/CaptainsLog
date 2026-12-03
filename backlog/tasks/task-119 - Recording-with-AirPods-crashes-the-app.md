@@ -4,7 +4,7 @@ title: Recording with AirPods crashes the app
 status: Next
 assignee: []
 created_date: '2026-11-27T18:28:54Z'
-updated_date: '2026-12-03T16:26:11Z'
+updated_date: '2026-12-03T16:54:21Z'
 labels:
   - bug
 dependencies: []
@@ -21,3 +21,9 @@ Repro steps:
 2. Press Record (or ⌘R).
 3. The app terminates immediately (exit 134).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Recording with AirPods works.
+- [ ] #2 If the input format still mismatches, the app shows an error instead of crashing and leaves no empty m4a.
+<!-- AC:END -->

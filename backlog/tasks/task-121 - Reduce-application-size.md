@@ -4,7 +4,7 @@ title: Reduce application size
 status: Next
 assignee: []
 created_date: '2026-12-03T16:24:45Z'
-updated_date: '2026-12-03T16:25:46Z'
+updated_date: '2026-12-03T16:54:20Z'
 labels: []
 dependencies: []
 ordinal: 109000
@@ -13,5 +13,5 @@ ordinal: 109000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Reduce the size of the application as much as possible and determine a realistic budget.
+Reduce the size of the application as much as possible and determine a realistic budget. Models are downloaded separately and do not count.
 <!-- SECTION:DESCRIPTION:END -->
