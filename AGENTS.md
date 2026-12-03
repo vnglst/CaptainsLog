@@ -86,6 +86,7 @@ backlog task edit TASK-1 --status "Complete"  # After your review
 ## Privacy
 
 - Never read, copy, or use personal recordings or data from `processed/`, Obsidian, or CaptainsLog data folders for tests, evaluations, reproductions, or debugging.
+- The app's own folder, `~/Library/Application Support/CaptainsLog` (models, config, activity log), may be used, for example to point harnesses at the downloaded models. The data folder that config names stays off limits.
 - Use only repository fixtures under `eval/`, including `eval/suites/transcribe/audio/` for audio tests. Treat evaluation inputs as synthetic fixtures; do not replace them with personal recordings.
 - Set `CAPTAINS_LOG_CONFIG_PATH` to an isolated temporary config and data directory for CLI/app checks. Bypass default demo seeding; hard-coded design examples are presentation material, not evaluation inputs.
 
