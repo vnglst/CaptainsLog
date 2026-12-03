@@ -12,7 +12,13 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-03
+
 - Fix the date in names and metadata of recordings without a date in their filename (such as imported Voice Memos): use the audio's creation date instead of the processing date.
+
+### Release
+
+- Publish the 0.10.1 app/CLI archive and matching Homebrew cask version and checksum.
 
 ## [0.10.0] - 2026-11-28
 
@@ -433,7 +439,8 @@ entry. Git links provide the complete commit history for each release.
 
 - Make release tests work on clean runners without preinstalled inference models.
 
-[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/vnglst/CaptainsLog/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/vnglst/CaptainsLog/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/vnglst/CaptainsLog/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/vnglst/CaptainsLog/compare/v0.7.2...v0.8.0
