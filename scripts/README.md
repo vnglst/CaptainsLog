@@ -28,10 +28,11 @@ Additional flags use `ARGS="..."`, passed to the underlying command. Quote paths
 and stems with spaces inside ARGS as shell arguments. Existing `CAPTAINS_LOG_EVAL_*`
 model/run-directory environment overrides continue to work. Packaging always
 builds release and development launch always uses debug, regardless of
-`CONFIGURATION`. Release preparation runs only Git/version/changelog checks and
-creates the release commit and tag. It does not build or run tests. The tag
-workflow builds the release app and CLI, verifies packaging, and publishes the
-archive and casks. Run development tests explicitly before releasing; model
+`CONFIGURATION`. Release preparation runs Git/version/changelog checks and
+creates the release commit and tag; it does not run tests. Unless `ARGS=--no-publish`
+is given, `make release` then builds the release archive locally with `make packaging`,
+pushes, creates the GitHub release, and updates the cask and Homebrew tap.
+`make release-publish VERSION=<version>` retries that step for an existing tag. Run development tests explicitly before releasing; model
 evaluations remain a separate `make evals` command.
 
 | Supporting command | Purpose / options |

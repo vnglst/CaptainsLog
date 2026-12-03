@@ -169,7 +169,7 @@ func prepareRelease(_ arguments: [String]) throws {
     if arguments.first == requested { arguments.removeFirst() }
     try require(arguments.count <= 1, "Use [auto|patch|minor|major|version] [--dry-run|--no-publish]")
     let option = arguments.first
-    try require(option == nil || option == "--dry-run" || option == "--no-publish" || option == "--publish", "Unknown release option")
+    try require(option == nil || option == "--dry-run" || option == "--no-publish", "Unknown release option")
     try require(FileManager.default.changeCurrentDirectoryPath(git("rev-parse", "--show-toplevel")), "Cannot open repository")
     let current = try read("VERSION").trimmingCharacters(in: .whitespacesAndNewlines)
     let bump: String
@@ -197,6 +197,7 @@ func prepareRelease(_ arguments: [String]) throws {
     try require(try git("rev-list", "--count", "HEAD..origin/main") == "0", "Bring main up to date with origin/main")
     let tag = "v\(version)"
     try require(try git("tag", "--list", tag).isEmpty, "Tag \(tag) already exists")
+    if option != "--no-publish" { try run(["gh", "auth", "status"], capture: true) }
     try selfTest()
     let status = try git("status", "--porcelain")
     let checkedRevision = try git("rev-parse", "HEAD")
@@ -207,9 +208,67 @@ func prepareRelease(_ arguments: [String]) throws {
     try run(["git", "add", "VERSION", "CHANGELOG.md"])
     try run(["git", "commit", "-m", "chore(release): CaptainsLog \(version)"])
     try run(["git", "tag", "-a", tag, "-m", "CaptainsLog \(version)"])
-    let push = ["git", "push", "--atomic", "origin", "main", tag]
-    print("Prepared \(tag). Push command (retry with): \(push.joined(separator: " "))")
-    if option != "--no-publish" { try run(push) }
+    print("Prepared \(tag).")
+    if option != "--no-publish" { try publishRelease(version) }
+}
+/// Builds the archive from the tagged checkout on this Mac, pushes, creates the GitHub release and updates the cask and tap.
+/// Safe to rerun after a failure: each step skips work that is already done.
+func publishRelease(_ version: String) throws {
+    let tag = "v\(version)"
+    try require(FileManager.default.changeCurrentDirectoryPath(git("rev-parse", "--show-toplevel")), "Cannot open repository")
+    try require(try git("status", "--porcelain").isEmpty, "Commit or set aside working-tree changes before publishing")
+    try require(try git("branch", "--show-current") == "main", "Publish from main")
+    // HEAD is the tagged commit, or a retry after the cask commit (which only touches the cask).
+    let afterTag = try git("diff", "--name-only", "\(tag)^{}", "HEAD").split(separator: "\n")
+    try require(afterTag.allSatisfy { $0 == "Casks/captainslog.rb" }, "\(tag) must be HEAD or only followed by its cask commit")
+    try require(try read("VERSION").trimmingCharacters(in: .whitespacesAndNewlines) == version, "VERSION does not match \(version)")
+    try run(["gh", "auth", "status"], capture: true)
+    let releaseNotes = try notes(read("CHANGELOG.md"), version)
+    let archive = "dist/CaptainsLog-\(version).zip"
+    func archiveChecksum() throws -> String {
+        let sum = try run(["shasum", "-a", "256", archive], capture: true).split(separator: " ").first.map(String.init) ?? ""
+        try require(sum.count == 64, "Cannot read archive checksum")
+        return sum
+    }
+    // Reuse an archive that is already uploaded, so a retry never changes the checksum users download.
+    let uploaded = (try? run(["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[].digest"], capture: true)) ?? ""
+    var checksum = FileManager.default.fileExists(atPath: archive) ? try archiveChecksum() : ""
+    let alreadyUploaded = !checksum.isEmpty && uploaded.contains(checksum)
+    if !alreadyUploaded {
+        // Build before pushing so a failed build leaves nothing published.
+        try run(["make", "packaging"])
+        try require(FileManager.default.fileExists(atPath: archive), "Missing \(archive)")
+        checksum = try archiveChecksum()
+    }
+    print("\(archive) sha256 \(checksum)")
+    try run(["git", "push", "--atomic", "origin", "main", tag])
+    let notesFile = NSTemporaryDirectory() + "captainslog-notes-\(version).md"
+    try write(releaseNotes, notesFile)
+    if (try? run(["gh", "release", "view", tag], capture: true)) != nil {
+        if !alreadyUploaded { try run(["gh", "release", "upload", tag, archive, "--clobber"]) }
+        try run(["gh", "release", "edit", tag, "--notes-file", notesFile])
+    } else {
+        try run(["gh", "release", "create", tag, archive, "--title", "CaptainsLog \(version)", "--notes-file", notesFile, "--verify-tag", "--latest"])
+    }
+    try? FileManager.default.removeItem(atPath: notesFile)
+    try updateCask(version, checksum)
+    if !(try git("status", "--porcelain", "--", "Casks/captainslog.rb")).isEmpty {
+        try run(["git", "add", "Casks/captainslog.rb"])
+        try run(["git", "commit", "-m", "chore(release): update Homebrew cask to \(version)"])
+        try run(["git", "push", "origin", "HEAD:main"])
+    }
+    let tap = NSTemporaryDirectory() + "captainslog-tap-\(version)"
+    try? FileManager.default.removeItem(atPath: tap)
+    try run(["gh", "repo", "clone", "vnglst/homebrew-tap", tap])
+    try FileManager.default.createDirectory(atPath: tap + "/Casks", withIntermediateDirectories: true)
+    try write(read("Casks/captainslog.rb"), tap + "/Casks/captainslog.rb")
+    if !(try run(["git", "-C", tap, "status", "--porcelain"], capture: true)).isEmpty {
+        try run(["git", "-C", tap, "add", "Casks/captainslog.rb"])
+        try run(["git", "-C", tap, "commit", "-m", "chore(release): update CaptainsLog cask to \(version)"])
+        try run(["git", "-C", tap, "push", "origin", "HEAD"])
+    }
+    try? FileManager.default.removeItem(atPath: tap)
+    print("Published \(tag): GitHub release, cask and Homebrew tap updated.")
 }
 func selfTest() throws {
     let fixture = "# Changelog\n\n## [Unreleased]\n\n- Synthetic fix.\n\n## [0.1.2] - 2026-10-01\n\n- Previous feature.\n\n[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.1.2...HEAD\n"
@@ -257,6 +316,7 @@ func selfTest() throws {
 }
 let usage = """
 Usage: make release [BUMP=auto|patch|minor|major|version] [ARGS=--dry-run|--no-publish]
+       make release-publish VERSION=<version>   (retry publishing an existing local tag)
        make release-notes VERSION=<version>
        make release-check BASE=<base> HEAD=<head>
        make release-cask VERSION=<version> SHA256=<sha256>
@@ -272,6 +332,9 @@ do {
     case "check":
         try require(arguments.count == 3, usage)
         try checkRange(arguments[1], arguments[2])
+    case "publish":
+        try require(arguments.count == 2, usage)
+        try publishRelease(arguments[1])
     case "cask":
         try require(arguments.count == 3, usage)
         try updateCask(arguments[1], arguments[2])

@@ -62,9 +62,11 @@ extension Tools {
         fixture.environment["RELEASE_FIXTURE_CHECK_LOG"] = dir.appendingPathComponent("checks.log").path
         let before = try git("rev-parse", "HEAD")
         try write(dir.appendingPathComponent("checks.log"), "")
-        _ = try release([], "publish")
+        _ = try release(["--no-publish"], "prepare")
         try require(try fixture.read(source.appendingPathComponent("VERSION")).trimmingCharacters(in: .whitespacesAndNewlines) == "0.2.0", "Publication version wrong")
         let head = try git("rev-parse", "HEAD")
+        try require(try git("rev-parse", "origin/main") != head && git("ls-remote", "origin", "refs/tags/v0.2.0").isEmpty, "--no-publish must not push")
+        _ = try git("push", "--atomic", "origin", "main", "v0.2.0")
         try require(try git("status", "--porcelain").isEmpty && git("rev-parse", "v0.2.0^{}") == head && git("rev-parse", "origin/main") == head && git("ls-remote", "origin", "refs/tags/v0.2.0").contains("refs/tags/v0.2.0"), "Local atomic publication mismatch")
         _ = try release(["check", before, "HEAD"])
         let publishedNotes = try release(["notes", "0.2.0"], "published-notes")

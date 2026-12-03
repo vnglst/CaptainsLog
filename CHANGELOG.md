@@ -12,6 +12,8 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Build and publish releases entirely on this Mac (ADR-033): `make release` builds the archive, pushes, creates the GitHub release and updates the Homebrew cask and tap; `make release-publish` retries. The GitHub release workflow is removed.
+
 ## [0.10.2] - 2026-12-03
 
 - `make release` now pushes the release commit and tag by default; `ARGS=--no-publish` prepares it locally.

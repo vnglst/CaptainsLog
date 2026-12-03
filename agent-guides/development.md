@@ -75,7 +75,7 @@ use fake Homebrew commands but still check for the real running app, so isolated
 config/data alone does not prevent those failures. Run checks from the repository
 root: tests resolve synthetic fixtures under `eval/` relative to that directory.
 
-GitHub Actions runs only when a release tag (`v*`) is pushed; ordinary branch pushes and pull requests do not start workflows. The release workflow validates the tag and changelog, builds the release app and CLI, verifies packaging, and publishes the archive and casks. It does not run test suites or build debug products. Run the suite locally during development, or use `make tests-unit` for a lightweight, model-free check. Coverage instrumentation, CLI coverage, model evaluations, and UI checks remain opt-in.
+There are no GitHub workflows: releases are built and published locally by `make release`, which does not run test suites. Run the suite locally during development, or use `make tests-unit` for a lightweight, model-free check. Coverage instrumentation, CLI coverage, model evaluations, and UI checks remain opt-in.
 
 Use `make help` to discover commands and `NAME=value` for options; for example,
 `make build CONFIGURATION=release` or `make tests ARGS=--unit`. Make is the

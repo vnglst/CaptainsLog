@@ -56,8 +56,10 @@ changelog and completing relevant checks, `make release` prepares the commit
 and tag and pushes them, which publishes; `make release ARGS=--no-publish` stops
 before the push.
 
-Release preparation does not build or test. Pushing the tag triggers the release
-build and publication workflow; ordinary pushes and PRs do not run CI.
+Releases are built entirely on this Mac: `make release` runs the version and
+changelog checks, builds the archive, pushes, creates the GitHub release and updates
+the cask and Homebrew tap. It does not run tests. There are no GitHub workflows or CI.
+Retry a failed publish with `make release-publish VERSION=<version>`.
 Follow the [release checklist](agent-guides/releases.md) when publishing.
 
 ## Agent references

@@ -45,9 +45,9 @@ Use `BUMP=auto` explicitly if desired, or override with `BUMP=patch`, `BUMP=mino
 `BUMP=major`, or an explicit `BUMP=1.2.3` version (for example, a maintenance-only release).
 The command checks Git state and existing tags, fetches `origin/main`, and runs
 lightweight version/changelog self-checks, then prepares the release commit and tag.
-It does not compile the app, run tests, or load models; the app can remain open.
-The tag workflow builds only the release app and CLI, checks bundled runtime
-compatibility and signatures, and verifies the archive before publishing.
+It does not run tests or load models. Unless `--no-publish` is given, it then builds
+the release app and CLI locally (`make packaging`), checks bundled runtime
+compatibility and signatures, and verifies the archive before anything is pushed.
 Run relevant development checks explicitly before releasing: `make tests`,
 `make tests-release`, and `make tests-runtime` remain available. Run `make evals`
 separately when evaluating model quality, and review its artifacts under the
@@ -57,19 +57,19 @@ tasks](../backlog/tasks) for outstanding acceptance checks.
 After checks pass, the command bumps `VERSION`, moves Unreleased entries into a
 dated release section, adds the packaging entry, updates comparison links, and
 creates a `chore(release): CaptainsLog <version>` commit and annotated tag.
-With `--no-publish`, inspect the
-commit and then push both together using the command printed by the script.
-If a push fails, the local commit and tag remain; retry that printed push instead
-of running another version bump.
+With `--no-publish`, inspect the commit; publish later with
+`make release-publish VERSION=<version>` from the tagged commit.
 
-Pushing the tag triggers GitHub Actions to validate the matching dated changelog
-entry, build the app/CLI archive, publish those notes and the archive, and update
-the source cask and Homebrew tap. Reruns also refresh the release notes. Check the
-workflow results and test the published install/upgrade before announcing the
-release. `HOMEBREW_TAP_TOKEN` must grant Contents read/write access to
-`vnglst/homebrew-tap`. The release workflow publishes `Casks/captainslog.rb` there.
+Publishing, in order: build the archive, push `main` and the tag atomically, create
+the GitHub release with the changelog notes and the archive, update `Casks/captainslog.rb`
+(committed and pushed to `main`), and publish the cask to `vnglst/homebrew-tap`.
+It needs `gh` authenticated with push access to both repositories. If a step fails,
+fix the cause and rerun `make release-publish`; finished steps are skipped, an archive that is
+already uploaded is reused (its checksum never changes), and the cask checksum comes from the uploaded archive. Test the
+published install/upgrade before announcing the release. There are no GitHub workflows,
+so nothing rebuilds or replaces the archive after publication.
 See [ADR-024](../docs/0024-separate-release-publication-from-development-checks.md)
-for the release publication decision.
+and [ADR-033](../docs/0033-build-and-publish-releases-entirely-locally.md), which supersedes it, for the release publication decision.
 
 Release-tooling tests use Swift and Git:
 

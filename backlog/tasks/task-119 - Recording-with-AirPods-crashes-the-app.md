@@ -1,13 +1,14 @@
 ---
 id: TASK-119
 title: Recording with AirPods crashes the app
-status: To Do
+status: Next
 assignee: []
 created_date: '2026-11-27T18:28:54Z'
+updated_date: '2026-12-03T16:26:11Z'
 labels:
   - bug
 dependencies: []
-ordinal: 107000
+ordinal: 112000
 ---
 
 ## Description
