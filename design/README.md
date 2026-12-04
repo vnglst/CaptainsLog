@@ -11,3 +11,6 @@ The [Settings redesign](SETTINGS-REDESIGN.md) records the ImageGen concept and
 native toggle/checkbox implementation. Its image is also a concept reference,
 not a product screenshot. Preview the Settings page with repository fixtures via
 `make ui ARGS=eval-settings`.
+
+The [LCARS concept](lcars-concept/CaptainsLog.html) is a Star Trek–style design canvas
+for the current feature set. Open `CaptainsLog.html` in a browser; it is a concept, not the shipped design.
