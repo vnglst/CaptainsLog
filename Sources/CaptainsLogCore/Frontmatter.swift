@@ -3,28 +3,33 @@ import Foundation
 /// The YAML frontmatter fields CaptainsLog writes, read without a YAML dependency.
 /// Handles quoted, plain and block (`>`, `|`) scalars that continue over several
 /// lines, plus block (`- item`) and flow (`[a, b]`) lists. Keys keep file order.
-struct Frontmatter: Equatable, Sendable {
-    enum Value: Equatable, Sendable {
+package struct Frontmatter: Equatable, Sendable {
+    package enum Value: Equatable, Sendable {
         case text(String)
         case list([String])
     }
 
-    struct Field: Equatable, Sendable {
-        let key: String
-        let value: Value
+    package struct Field: Equatable, Sendable {
+        package let key: String
+        package let value: Value
+
+        package init(key: String, value: Value) {
+            self.key = key
+            self.value = value
+        }
     }
 
-    private(set) var fields: [Field] = []
+    package private(set) var fields: [Field] = []
 
-    init(fields: [Field] = []) { self.fields = fields }
+    package init(fields: [Field] = []) { self.fields = fields }
 
-    func text(_ key: String) -> String? {
+    package func text(_ key: String) -> String? {
         guard case .text(let value)? = fields.first(where: { $0.key == key })?.value,
               !value.isEmpty else { return nil }
         return value
     }
 
-    func list(_ key: String) -> [String] {
+    package func list(_ key: String) -> [String] {
         switch fields.first(where: { $0.key == key })?.value {
         case .list(let items): return items
         case .text(let value): return value.isEmpty ? [] : [value]
@@ -33,18 +38,48 @@ struct Frontmatter: Equatable, Sendable {
     }
 
     /// Empty when the content has no closed `---` frontmatter block.
-    static func parse(document: String) -> Frontmatter {
+    package static func parse(document: String) -> Frontmatter {
         guard document.hasPrefix("---") else { return Frontmatter() }
         let afterOpening = document.dropFirst(3)
         guard let closing = afterOpening.range(of: "\n---") else { return Frontmatter() }
         return parse(yaml: String(afterOpening[..<closing.lowerBound]))
     }
 
-    static func parse(yaml: String) -> Frontmatter {
+    package static func parse(yaml: String) -> Frontmatter {
         var result = Frontmatter()
-        let lines = yaml.components(separatedBy: .newlines)
+        visitFields(yaml.components(separatedBy: .newlines)) { field, _ in
+            result.fields.append(field)
+        }
+        return result
+    }
+
+    /// Keep unrelated YAML verbatim, including multiline summaries.
+    static func filterPersons(in yaml: String, keeping matches: (String) -> Bool) -> String {
+        var lines = yaml.components(separatedBy: "\n")
+        var replacements: [(Range<Int>, String)] = []
+        visitFields(lines) { field, range in
+            guard field.key == "persons" else { return }
+            let names: [String]
+            switch field.value {
+            case .list(let items): names = items
+            case .text(let name): names = name.isEmpty ? [] : [name]
+            }
+            let kept = names.filter(matches)
+            guard kept.count != names.count else { return }
+            let items = kept.map { "  - '" + $0.replacingOccurrences(of: "'", with: "''") + "'" }
+            let replacement = items.isEmpty ? "persons: []" : "persons:\n" + items.joined(separator: "\n")
+            replacements.append((range, replacement))
+        }
+        for (range, replacement) in replacements.reversed() {
+            lines.replaceSubrange(range, with: [replacement])
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func visitFields(_ lines: [String], visit: (Field, Range<Int>) -> Void) {
         var index = 0
         while index < lines.count {
+            let start = index
             let line = lines[index]
             index += 1
             // Top-level keys start in column zero; anything else belongs to a previous key.
@@ -62,9 +97,8 @@ struct Frontmatter: Equatable, Sendable {
                 continuation.append(next)
                 index += 1
             }
-            result.fields.append(Field(key: key, value: value(inline: inline, continuation: continuation)))
+            visit(Field(key: key, value: value(inline: inline, continuation: continuation)), start..<index)
         }
-        return result
     }
 
     private static func value(inline: String, continuation: [String]) -> Value {

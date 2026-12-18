@@ -15,7 +15,7 @@ summary: a concise English paragraph of up to 5 sentences capturing the main the
 
 <metadata_rules>
 - Return valid YAML using each schema key exactly once. Empty lists are [].
-- Use only facts explicitly present in the entry. Do not infer names, companies, projects, entities or tags from activities or speaker context.
+- Use only facts explicitly present in the entry. Do not infer names, companies, projects, entities or tags from activities.
 - Preserve who performs each step and whether it is manual or automatic, current or planned. Preserve explicitly stated causes and consequences, distinguishing an initiating cause from missing detection and the response.
 - Never pad a short summary with inferred actors, rationale, outcomes or context to reach a sentence count.
 - Write the summary and all topic keywords in English even when the memo is Dutch or another language. Preserve proper names exactly as given. The language field identifies the original memo language; it does not select the output language.
@@ -26,10 +26,6 @@ summary: a concise English paragraph of up to 5 sentences capturing the main the
 - Put every scalar string and every list item in double quotes, including names with colons. Use YAML block lists, never inline flow lists. Empty lists are [].
 - Do not output date or recording_time. The application adds these known values itself.
 </metadata_rules>
-
-<context>
-{SPEAKER_CONTEXT}
-</context>
 
 <filename_rules>
 - Format: {date}-descriptive-slug.md. Always English, lowercase kebab-case.

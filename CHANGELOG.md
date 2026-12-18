@@ -12,6 +12,9 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+- Spelling corrections now apply to matching words and phrases before cleanup. Voxtral transcribes without the spelling list, reducing the risk of substituting an unrelated name.
+- Generated metadata no longer uses personal background information. The people list keeps only names that appear in the cleaned note.
+
 ## [0.11.0] - 2026-12-04
 
 - Recording with AirPods or another input whose sample rate differs from the previous device no longer crashes the app. An unusable input format shows an error and leaves no empty audio file. Switching back from AirPods to the built-in microphone no longer fails to start recording, newly connected input devices appear without restarting the app, an earlier failed recording no longer shows a finished processing run as an error, and a run that ends with failed logs says "Done, N failed". The activity log now records the cause of a failed recording, without its message.

@@ -10,7 +10,7 @@ public enum Metadata {
         public let yaml: String
 
         public func enriched(logText: String) -> String {
-            "---\n\(yaml)\n---\n\n\(logText)"
+            Enrich.document(yaml: yaml, logText: logText)
         }
     }
 
@@ -45,7 +45,6 @@ public enum Metadata {
             systemPrompt: try PromptLoader.load(path: defaultPromptPath, replacements: [
                 "{date}": date, "{recording_time}": recordingTime,
                 "{CATEGORY_RULES}": Categorize.categoryInstructions(categories, descriptions: config.categoryDescriptions),
-                "{SPEAKER_CONTEXT}": Cleanup.speakerContextSection(config.readPersonalInfo()),
             ]),
             userMessage: Enrich.userMessage(logText: logText)
         )

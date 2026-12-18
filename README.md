@@ -35,6 +35,8 @@ model on first use.
    or search by words and meaning.
 
 Add background and spelling corrections in **Context** to help with names and terms.
+Enter the spelling in the raw transcript on the left and the desired spelling on the right.
+Before cleanup, the app matches whole words or phrases, ignoring case.
 You can also import M4A or QuickTime audio by placing it in your data folder’s `audio/` directory.
 
 Notes are plain Markdown in `logs/` within your data folder. Original audio is kept. Review important

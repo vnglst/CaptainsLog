@@ -51,7 +51,16 @@ public enum Enrich {
         let elapsed = Date().timeIntervalSince(start)
         Logger.llm.info("Enriched in \(String(format: "%.1f", elapsed))s")
 
-        return "---\n\(yaml)\n---\n\n\(logText)"
+        return document(yaml: yaml, logText: logText)
+    }
+
+    static func document(yaml: String, logText: String) -> String {
+        let filtered = Frontmatter.filterPersons(in: yaml) { name in
+            let literal = NSRegularExpression.escapedPattern(for: name)
+            let pattern = #"(?<![\w-])"# + literal + #"(?![\w-])"#
+            return logText.range(of: pattern, options: .regularExpression) != nil
+        }
+        return "---\n\(filtered)\n---\n\n\(logText)"
     }
 
     public static func renderedPrompt(
@@ -111,7 +120,7 @@ public enum Enrich {
     ) throws -> String {
         var replacements: [String: String] = [
             "{date}": date,
-            "{ENRICH_SPEAKER_CONTEXT_SECTION}": Cleanup.speakerContextSection(config.readPersonalInfo()),
+            "{ENRICH_SPEAKER_CONTEXT_SECTION}": "", // Older custom prompts.
         ]
         if let recordingTime {
             replacements["{recording_time}"] = recordingTime

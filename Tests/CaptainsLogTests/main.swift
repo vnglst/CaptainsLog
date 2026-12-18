@@ -1759,6 +1759,70 @@ func runCoreCoverageTests() {
         try expect(LLM.resolveModelId() == LLM.defaultModelId)
     }
 
+    test("Cleanup: apply only explicit whole spellings before prompting") {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = CaptainsLogConfig(dataDir: root.path)
+        try config.writeCorrections("""
+        Daathon → Dathon
+        Deda -> Data
+        ten → Ten
+        ten voorwoord → Ten Forward
+        Data → Dathon
+        Orf → Worf
+        -> Darmok
+        Picard →
+        """)
+        let log = "DEDA asked for the measurements in Ten Voorwoord. Worf spoke to Picard."
+        let prompt = try Cleanup.renderedPrompt(transcript: log, config: config)
+        try expect(!prompt.systemPrompt.contains("<name_corrections>"))
+        try expect(!prompt.systemPrompt.contains("Daathon"))
+        try expect(prompt.userMessage == Cleanup.userMessage(
+            transcript: "Data asked for the measurements in Ten Forward. Worf spoke to Picard."
+        ))
+    }
+
+    test("Cleanup: punctuation is literal and names inside other words remain unchanged") {
+        let log = "I compared D.ta with Data, D-tas and D.ta-2."
+        try expect(SpellingCorrection.apply("D.ta → Data", to: log) == "I compared Data with Data, D-tas and D.ta-2.")
+    }
+
+    test("Metadata: personal background stays out of both prompts") {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = CaptainsLogConfig(dataDir: root.path, categories: ["personal"])
+        try config.writePersonalInfo("I work with Reginald Barclay.")
+        try expect(config.readPersonalInfo()?.contains("Barclay") == true)
+        let log = "I reviewed the Tamarian signal."
+        let prompts = try [
+            Enrich.renderedPrompt(logText: log, date: "2368-10-28", config: config),
+            Metadata.renderedPrompt(logText: log, date: "2368-10-28", recordingTime: "08:30", config: config),
+        ]
+        for prompt in prompts {
+            try expect(!prompt.systemPrompt.contains("Barclay") && !prompt.userMessage.contains("Barclay"))
+            try expect(!prompt.systemPrompt.contains("<speaker_context>"))
+        }
+    }
+
+    test("Metadata: only literal whole names from the entry survive in persons") {
+        let log = "I heard Jean-Luc Picard, then Data. I checked the database."
+        let yaml = """
+        persons:
+          - "Jean-Luc Picard"
+          - Dathon
+          - Data
+          - Jean
+        projects: []
+        summary: "Dathon"
+        """
+        let result = Metadata.Result(category: .personal, filename: "darmok.md", yaml: yaml)
+        let document = result.enriched(logText: log)
+        try expect(Frontmatter.parse(document: document).list("persons") == ["Jean-Luc Picard", "Data"])
+        try expect(document.hasSuffix("projects: []\nsummary: \"Dathon\"\n---\n\n" + log))
+        let inline = Metadata.Result(category: .personal, filename: "darmok.md", yaml: "persons: [Data, Dathon]")
+        try expect(inline.enriched(logText: "I checked the Database.").contains("persons: []"))
+    }
+
     test("Core coverage: enrich prompt omits recording time when unknown") {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -4704,7 +4768,7 @@ func runTests() async {
         let config = CaptainsLogConfig().withDataDir(dir.path)
         try config.writeCorrections(document.text)
         try expect(config.readCorrections() == document.text)
-        try expect(Cleanup.nameCorrectionsSection(config.readCorrections()).contains("Whisper kit → WhisperKit"))
+        try expect(SpellingCorrection.apply(config.readCorrections(), to: "Whisper kit") == "WhisperKit")
     }
 
     test("Categories: folder names use the same titles as Settings") {
@@ -5034,13 +5098,9 @@ func runTests() async {
                 && rendered.systemPrompt.contains(personalContext.trimmingCharacters(in: .whitespacesAndNewlines)),
             "Saved personal context should appear in the cleanup system prompt"
         )
-        try expect(rendered.systemPrompt.contains("<name_corrections>"), "Saved corrections should add a name-corrections section")
-        try expect(rendered.systemPrompt.contains(corrections.trimmingCharacters(in: .whitespacesAndNewlines)), "Saved correction text should appear in the cleanup system prompt")
-        try expect(
-            rendered.userMessage.contains("<transcript>")
-                && rendered.userMessage.contains(transcript.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "The raw transcript should appear in the cleanup user message"
-        )
+        try expect(!rendered.systemPrompt.contains("<name_corrections>"))
+        try expect(rendered.userMessage.contains("Koen is recording a note."))
+        try expect(!rendered.userMessage.contains("Koenh"))
 
         let alternateDataDir = root.appendingPathComponent("alternate-data", isDirectory: true)
         try fm.createDirectory(at: alternateDataDir, withIntermediateDirectories: true)
@@ -5278,21 +5338,12 @@ func runTests() async {
 
     test("Cleanup: prompt helpers wrap context and transcript in XML tags") {
         let speaker = Cleanup.speakerContextSection("Works on ML systems.")
-        let corrections = Cleanup.nameCorrectionsSection("Pikard -> Picard")
         let transcript = Cleanup.userMessage(transcript: "Uh, I shipped it.")
 
         try expect(speaker.contains("<speaker_context>"))
         try expect(speaker.contains("Works on ML systems."))
-        try expect(corrections.contains("<name_corrections>"))
-        try expect(corrections.contains("Pikard -> Picard"))
         try expect(transcript.contains("<transcript>"))
         try expect(transcript.contains("Uh, I shipped it."))
-    }
-
-    test("Voxtral: corrected words come from the right side of the spelling list") {
-        let list = "Geordie La Forge → Geordi La Forge\nWarf → Worf\n\n- holodek -> holodeck\nKhazad-dûm\nwarf → worf"
-        try expect(VoxtralTranscriber.correctedWords(list) == ["Geordi La Forge", "Worf", "holodeck", "Khazad-dûm"])
-        try expect(VoxtralTranscriber.correctedWords(nil).isEmpty)
     }
 
     test("Tekken tokenizer: byte-level BPE merges by rank, offsets ids and skips control tokens") {
@@ -5320,10 +5371,10 @@ func runTests() async {
         do { _ = try TekkenTokenizer(url: missing); try expect(false, "an empty tekken.json must be rejected") } catch is VoxtralError {}
     }
 
-    test("Voxtral: instruction names the language and the corrected words") {
-        try expect(VoxtralTranscriber.instruction(language: "Dutch", names: ["Worf"])
-            == "Transcribe this audio verbatim in Dutch. Output only the transcript, with punctuation. Names and terms that may occur; spell them exactly like this: Worf.")
-        try expect(VoxtralTranscriber.instruction(language: nil, names: []).contains("Do not translate."))
+    test("Voxtral: verbatim transcription uses only the spoken language") {
+        try expect(VoxtralTranscriber.instruction(language: "Dutch")
+            == "Transcribe this audio verbatim in Dutch. Output only the transcript, with punctuation.")
+        try expect(VoxtralTranscriber.instruction(language: nil).contains("Do not translate."))
         try expect(VoxtralTranscriber.languageName(forCode: "nl") == "Dutch")
         try expect(VoxtralTranscriber.languageName(forCode: "en-US") == "English")
     }

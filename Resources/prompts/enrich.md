@@ -19,7 +19,7 @@ Extract structured metadata from a personal voice-memo log entry.
 - All output must be in English, regardless of the language of the input log entry.
 - Use only facts explicitly present in the log entry.
 - Use side-project only for a personal project outside employment. Professional presentations and work projects belong in work.
-- Speaker context is for disambiguation only. Never add a person, company, project, or entity unless it is also mentioned in the log entry itself.
+- Never add a person, company, project, or entity unless it is also mentioned in the log entry itself.
 - If someone is referenced without a proper name, omit them from persons.
 - If a company, project, or entity is only implied but not named in the log entry, omit it.
 - Summary should capture the main themes and narrative arc, not exhaustively list everything.
@@ -146,7 +146,3 @@ summary: "An Enterprise engineer completed a transporter-record review with Geor
 </output>
 </example>
 </examples>
-
-<context>
-{ENRICH_SPEAKER_CONTEXT_SECTION}
-</context>

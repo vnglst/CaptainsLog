@@ -1,3 +1,4 @@
+import CaptainsLogCore
 import Foundation
 
 /// Keeps spelling pairs in the CLI's Markdown format, discarding legacy notes.
@@ -21,10 +22,9 @@ public struct CorrectionDocument {
     public init(_ text: String) {
         guard !text.isEmpty else { return }
         for line in text.components(separatedBy: "\n") {
-            let separator = line.range(of: "→") ?? line.range(of: "->")
-            if let separator {
-                let wrong = String(line[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let right = String(line[separator.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if let pair = SpellingCorrection(line) {
+                let wrong = pair.misspelling
+                let right = pair.spelling
                 let entry = Entry(id: UUID(), misspelling: wrong, spelling: right,
                                   original: line, originalMisspelling: wrong, originalSpelling: right)
                 entries.append(entry)

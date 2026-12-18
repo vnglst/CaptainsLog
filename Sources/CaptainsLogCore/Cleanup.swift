@@ -40,7 +40,7 @@ public enum Cleanup {
     ) throws -> RenderedPrompt {
         RenderedPrompt(
             systemPrompt: try loadPrompt(from: promptPath, config: config),
-            userMessage: userMessage(transcript: transcript)
+            userMessage: userMessage(transcript: SpellingCorrection.apply(config.readCorrections(), to: transcript))
         )
     }
 
@@ -67,12 +67,12 @@ public enum Cleanup {
         return result
     }
 
-    static func loadPrompt(from path: String, config: CaptainsLogConfig = CaptainsLogConfig.load()) throws -> String {
+    private static func loadPrompt(from path: String, config: CaptainsLogConfig) throws -> String {
         try PromptLoader.load(
             path: path,
             replacements: [
                 "{CLEANUP_SPEAKER_CONTEXT_SECTION}": speakerContextSection(config.readPersonalInfo()),
-                "{CLEANUP_NAME_CORRECTIONS_SECTION}": nameCorrectionsSection(config.readCorrections()),
+                "{CLEANUP_NAME_CORRECTIONS_SECTION}": "", // Older custom prompts.
             ]
         )
     }
@@ -82,20 +82,6 @@ public enum Cleanup {
             return ""
         }
         return PromptXML.element("speaker_context", text.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    static func nameCorrectionsSection(_ text: String?) -> String {
-        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return ""
-        }
-        return PromptXML.element(
-            "name_corrections",
-            """
-            Apply these corrections when the transcript contains obvious misspellings of these names or terms:
-
-            \(text.trimmingCharacters(in: .whitespacesAndNewlines))
-            """
-        )
     }
 
     static func userMessage(transcript: String) -> String {

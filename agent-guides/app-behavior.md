@@ -47,7 +47,7 @@ M4A and QuickTime audio (`.mov`, `.qt` and `.qta`) files in the configured `audi
 
 ### Context and categories
 
-Context contains personal background and a correction list for names and terms. Qwen uses that list to correct misrecognized words and help make the final text more accurate. Changes save automatically and apply to future processing.
+Context contains personal background and a correction list for names and terms. Before cleanup, the app replaces whole words or phrases matching the misspelling in a saved pair, ignoring case. Longer matches take priority, and replacements are applied once. The raw transcript is preserved. Qwen still receives personal background for cleanup. Metadata generation omits that background and keeps only people named in the cleaned text. Changes save automatically and apply to future processing.
 
 Context and initial setup let you choose categories for future processing. Removing one keeps its existing folders and logs. The category menu beside search filters Logs and search results; all categories are initially selected.
 
@@ -67,11 +67,11 @@ Completed notes are plain Markdown files in `logs/` within your chosen data fold
 
 Settings lets you delete all intermediate results, finished logs and reprocessing backups while keeping original audio and settings. Return to Logs to process all unprocessed recordings with the current settings.
 
-Transcription uses Voxtral: Small (15 GB download, needs 32 GB of memory) on larger Macs and Mini (6 GB download) on 16 GB Macs. Settings → Models switches between them and moves the unused one to the Trash. Voxtral detects the language itself and uses the corrected words from your spelling list. Qwen 3.5 9B 4-bit cleans up and organizes the notes. Smart search uses multilingual-e5-small, downloaded on first use.
+Transcription uses Voxtral: Small (15 GB download, needs 32 GB of memory) on larger Macs and Mini (6 GB download) on 16 GB Macs. Settings → Models switches between them and moves the unused one to the Trash. Voxtral detects the language itself. Qwen 3.5 9B 4-bit cleans up and organizes the notes. Smart search uses multilingual-e5-small, downloaded on first use.
 
 ## Processing implementation
 
-The resumable pipeline records audio, transcribes it with Voxtral through MLX (ADR-031), cleans and categorizes the text, generates a filename, and adds searchable metadata. Voxtral transcribes after recording, in chunks of about five minutes (two minutes with Mini, whose MLX memory is capped at 10 GB): it first detects the language from the opening, then transcribes each chunk with that language and the corrected words from the spelling list in its instruction.
+The resumable pipeline records audio, transcribes it with Voxtral through MLX (ADR-031), cleans and categorizes the text, generates a filename, and adds searchable metadata. Voxtral transcribes after recording, in chunks of about five minutes (two minutes with Mini, whose MLX memory is capped at 10 GB): it first detects the language from the opening, then transcribes each chunk in that language without spelling hints.
 
 Quit cancels active work and finalizes any recording. If a native model call cannot
 stop within two seconds, the app exits after the recording writer closes, preserving
