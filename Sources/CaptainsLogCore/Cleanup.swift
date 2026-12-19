@@ -39,8 +39,8 @@ public enum Cleanup {
         promptPath: String = defaultPromptPath
     ) throws -> RenderedPrompt {
         RenderedPrompt(
-            systemPrompt: try loadPrompt(from: promptPath, config: config),
-            userMessage: userMessage(transcript: SpellingCorrection.apply(config.readCorrections(), to: transcript))
+            systemPrompt: try loadPrompt(from: promptPath, transcript: transcript, config: config),
+            userMessage: userMessage(transcript: transcript)
         )
     }
 
@@ -67,12 +67,22 @@ public enum Cleanup {
         return result
     }
 
-    private static func loadPrompt(from path: String, config: CaptainsLogConfig) throws -> String {
-        try PromptLoader.load(
+    private static func loadPrompt(from path: String, transcript: String, config: CaptainsLogConfig) throws -> String {
+        let candidates = SpellingCorrection.candidates(config.readCorrections(), in: transcript)
+        let suggestions = candidates.isEmpty ? "" : PromptXML.element("name_corrections", """
+        Spelling review:
+        Read each suggestion as "possible mishearing → possible intended spelling".
+        Use the suggested spelling for a known person or term when supported by a full name, a role, the subject matter, other mentions or the speaker's background. A first name alone is insufficient.
+        Protect personal names. Keep the name of a friend, relative or other individual as spoken unless the context identifies that particular person as the suggested one. In conversations, distinguish participants from people they discuss. Resolve each mention separately. If in doubt, keep the original spelling.
+        Do not add details from the background or report the edits.
+
+        \(candidates.joined(separator: "\n"))
+        """)
+        return try PromptLoader.load(
             path: path,
             replacements: [
                 "{CLEANUP_SPEAKER_CONTEXT_SECTION}": speakerContextSection(config.readPersonalInfo()),
-                "{CLEANUP_NAME_CORRECTIONS_SECTION}": "", // Older custom prompts.
+                "{CLEANUP_NAME_CORRECTIONS_SECTION}": suggestions,
             ]
         )
     }

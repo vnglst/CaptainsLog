@@ -47,7 +47,7 @@ M4A and QuickTime audio (`.mov`, `.qt` and `.qta`) files in the configured `audi
 
 ### Context and categories
 
-Context contains personal background and a correction list for names and terms. Before cleanup, the app replaces whole words or phrases matching the misspelling in a saved pair, ignoring case. Longer matches take priority, and replacements are applied once. The raw transcript is preserved. Qwen still receives personal background for cleanup. Metadata generation omits that background and keeps only people named in the cleaned text. Changes save automatically and apply to future processing.
+Context contains personal background and a correction list for names and terms. The app selects suggestions whose left side occurs as a whole word or phrase in the raw transcript, ignoring case. Qwen receives the unchanged transcript, those suggestions and personal background during cleanup. It assesses each occurrence separately and is asked to preserve names when the evidence is ambiguous. Metadata generation omits that background and keeps only people named in the cleaned text. Changes save automatically and apply to future processing.
 
 Context and initial setup let you choose categories for future processing. Removing one keeps its existing folders and logs. The category menu beside search filters Logs and search results; all categories are initially selected.
 

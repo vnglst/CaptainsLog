@@ -1,0 +1,1 @@
+Na de ontmoeting met de Tamarians heb ik mijn broer Jordi op aarde gebeld. Ik vertelde hem hoe onze hoofdwerktuigkundige Jordi La Forge probeerde de storing in het transportersignaal op te heffen. Jordi vroeg me toen aan de telefoon of ik al wat had geslapen.

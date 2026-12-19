@@ -49,7 +49,7 @@ Ik heb ook met Marie gepraat. Zij zei hetzelfde — we moeten eerst focussen op 
 
 <context>
 {CLEANUP_SPEAKER_CONTEXT_SECTION}
-
+{CLEANUP_NAME_CORRECTIONS_SECTION}
 </context>
 
 <output_format>

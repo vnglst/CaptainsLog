@@ -12,33 +12,18 @@ package struct SpellingCorrection {
         spelling = line[separator.upperBound...].trimmingCharacters(in: .whitespaces)
     }
 
-    /// Match the original transcript once, preferring longer phrases. A replacement
-    /// must never become input to a second correction.
-    static func apply(_ list: String?, to transcript: String) -> String {
-        guard let list else { return transcript }
-        var replacements: [String: String] = [:]
-        for line in list.components(separatedBy: .newlines) {
+    /// Select possible spellings without deciding what any occurrence means.
+    static func candidates(_ list: String?, in transcript: String) -> [String] {
+        guard let list else { return [] }
+        return list.components(separatedBy: .newlines).compactMap { line in
             guard let pair = SpellingCorrection(line),
-                  !pair.misspelling.isEmpty, !pair.spelling.isEmpty else { continue }
-            replacements[pair.misspelling.lowercased()] = pair.spelling
+                  !pair.misspelling.isEmpty, !pair.spelling.isEmpty else { return nil }
+            let literal = NSRegularExpression.escapedPattern(for: pair.misspelling)
+            let pattern = #"(?<![\w-])"# + literal + #"(?![\w-])"#
+            guard transcript.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else {
+                return nil
+            }
+            return "\(pair.misspelling) → \(pair.spelling)"
         }
-        let terms = replacements.keys.sorted { $0.count > $1.count }
-        guard !terms.isEmpty else { return transcript }
-        let alternatives = terms.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
-        guard let pattern = try? NSRegularExpression(
-            pattern: #"(?<![\w-])(?:"# + alternatives + #")(?![\w-])"#, options: .caseInsensitive
-        ) else { return transcript }
-
-        var result = ""
-        var start = transcript.startIndex
-        for match in pattern.matches(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)) {
-            guard let range = Range(match.range, in: transcript),
-                  let spelling = replacements[transcript[range].lowercased()] else { continue }
-            result += transcript[start..<range.lowerBound]
-            result += spelling
-            start = range.upperBound
-        }
-        result += transcript[start...]
-        return result
     }
 }

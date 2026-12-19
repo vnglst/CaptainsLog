@@ -1,0 +1,2 @@
+Jordi → Geordi
+Daathon → Dathon

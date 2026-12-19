@@ -1759,32 +1759,33 @@ func runCoreCoverageTests() {
         try expect(LLM.resolveModelId() == LLM.defaultModelId)
     }
 
-    test("Cleanup: apply only explicit whole spellings before prompting") {
+    test("Cleanup: preserve every occurrence for contextual spelling decisions") {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let config = CaptainsLogConfig(dataDir: root.path)
-        try config.writeCorrections("""
-        Daathon → Dathon
-        Deda -> Data
-        ten → Ten
-        ten voorwoord → Ten Forward
-        Data → Dathon
-        Orf → Worf
-        -> Darmok
-        Picard →
-        """)
-        let log = "DEDA asked for the measurements in Ten Voorwoord. Worf spoke to Picard."
-        let prompt = try Cleanup.renderedPrompt(transcript: log, config: config)
-        try expect(!prompt.systemPrompt.contains("<name_corrections>"))
-        try expect(!prompt.systemPrompt.contains("Daathon"))
-        try expect(prompt.userMessage == Cleanup.userMessage(
-            transcript: "Data asked for the measurements in Ten Forward. Worf spoke to Picard."
-        ))
+        let fixtures = URL(fileURLWithPath: "eval/fixtures/contextual-spelling", isDirectory: true)
+        func fixture(_ name: String) throws -> String {
+            try String(contentsOf: fixtures.appendingPathComponent(name + ".md"), encoding: .utf8)
+        }
+        try config.writeCorrections(fixture("corrections"))
+        try config.writePersonalInfo(fixture("personal_info"))
+        for name in ["mixed", "uncertain", "correct"] {
+            let log = try fixture(name)
+            let prompt = try Cleanup.renderedPrompt(transcript: log, config: config)
+            try expect(prompt.userMessage == Cleanup.userMessage(transcript: log))
+            try expect(prompt.systemPrompt.contains("Jordi → Geordi"))
+            try expect(!prompt.systemPrompt.contains("Daathon"))
+            try expect(prompt.systemPrompt.contains("Mijn broer Jordi"))
+        }
+        let unrelated = try Cleanup.renderedPrompt(transcript: "Ik controleerde de transporter.", config: config)
+        try expect(!unrelated.systemPrompt.contains("<name_corrections>"))
     }
 
-    test("Cleanup: punctuation is literal and names inside other words remain unchanged") {
-        let log = "I compared D.ta with Data, D-tas and D.ta-2."
-        try expect(SpellingCorrection.apply("D.ta → Data", to: log) == "I compared Data with Data, D-tas and D.ta-2.")
+    test("Cleanup: spelling suggestions match literal whole terms and preserve alternatives") {
+        let list = "D.ta → Data\nOrf → Worf\nTEN voorwoord -> Ten Forward\nD.ta → Deta\n→ Darmok\nPicard →"
+        let log = "Worf spoke to Picard in Ten Voorwoord. Data sent D.ta-2."
+        try expect(SpellingCorrection.candidates(list, in: log) == ["TEN voorwoord → Ten Forward"])
+        try expect(SpellingCorrection.candidates(list, in: "D.ta") == ["D.ta → Data", "D.ta → Deta"])
     }
 
     test("Metadata: personal background stays out of both prompts") {
@@ -4768,7 +4769,7 @@ func runTests() async {
         let config = CaptainsLogConfig().withDataDir(dir.path)
         try config.writeCorrections(document.text)
         try expect(config.readCorrections() == document.text)
-        try expect(SpellingCorrection.apply(config.readCorrections(), to: "Whisper kit") == "WhisperKit")
+        try expect(SpellingCorrection.candidates(config.readCorrections(), in: "Whisper kit") == ["Whisper kit → WhisperKit"])
     }
 
     test("Categories: folder names use the same titles as Settings") {
@@ -5098,9 +5099,8 @@ func runTests() async {
                 && rendered.systemPrompt.contains(personalContext.trimmingCharacters(in: .whitespacesAndNewlines)),
             "Saved personal context should appear in the cleanup system prompt"
         )
-        try expect(!rendered.systemPrompt.contains("<name_corrections>"))
-        try expect(rendered.userMessage.contains("Koen is recording a note."))
-        try expect(!rendered.userMessage.contains("Koenh"))
+        try expect(rendered.systemPrompt.contains("Koenh → Koen"))
+        try expect(rendered.userMessage == Cleanup.userMessage(transcript: transcript))
 
         let alternateDataDir = root.appendingPathComponent("alternate-data", isDirectory: true)
         try fm.createDirectory(at: alternateDataDir, withIntermediateDirectories: true)
