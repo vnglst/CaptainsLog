@@ -1774,18 +1774,18 @@ func runCoreCoverageTests() {
             let prompt = try Cleanup.renderedPrompt(transcript: log, config: config)
             try expect(prompt.userMessage == Cleanup.userMessage(transcript: log))
             try expect(prompt.systemPrompt.contains("Jordi → Geordi"))
-            try expect(!prompt.systemPrompt.contains("Daathon"))
+            try expect(prompt.systemPrompt.contains("Daathon → Dathon"))
             try expect(prompt.systemPrompt.contains("Mijn broer Jordi"))
         }
         let unrelated = try Cleanup.renderedPrompt(transcript: "Ik controleerde de transporter.", config: config)
-        try expect(!unrelated.systemPrompt.contains("<name_corrections>"))
+        try expect(unrelated.systemPrompt.contains("Jordi → Geordi"))
     }
 
-    test("Cleanup: spelling suggestions match literal whole terms and preserve alternatives") {
+    test("Cleanup: spelling suggestions include all complete pairs and preserve alternatives") {
         let list = "D.ta → Data\nOrf → Worf\nTEN voorwoord -> Ten Forward\nD.ta → Deta\n→ Darmok\nPicard →"
-        let log = "Worf spoke to Picard in Ten Voorwoord. Data sent D.ta-2."
-        try expect(SpellingCorrection.candidates(list, in: log) == ["TEN voorwoord → Ten Forward"])
-        try expect(SpellingCorrection.candidates(list, in: "D.ta") == ["D.ta → Data", "D.ta → Deta"])
+        try expect(SpellingCorrection.suggestions(list) == [
+            "D.ta → Data", "Orf → Worf", "TEN voorwoord → Ten Forward", "D.ta → Deta",
+        ])
     }
 
     test("Metadata: personal background stays out of both prompts") {
@@ -4769,7 +4769,7 @@ func runTests() async {
         let config = CaptainsLogConfig().withDataDir(dir.path)
         try config.writeCorrections(document.text)
         try expect(config.readCorrections() == document.text)
-        try expect(SpellingCorrection.candidates(config.readCorrections(), in: "Whisper kit") == ["Whisper kit → WhisperKit"])
+        try expect(SpellingCorrection.suggestions(config.readCorrections()).contains("Whisper kit → WhisperKit"))
     }
 
     test("Categories: folder names use the same titles as Settings") {
@@ -5371,10 +5371,10 @@ func runTests() async {
         do { _ = try TekkenTokenizer(url: missing); try expect(false, "an empty tekken.json must be rejected") } catch is VoxtralError {}
     }
 
-    test("Voxtral: verbatim transcription uses only the spoken language") {
-        try expect(VoxtralTranscriber.instruction(language: "Dutch")
-            == "Transcribe this audio verbatim in Dutch. Output only the transcript, with punctuation.")
-        try expect(VoxtralTranscriber.instruction(language: nil).contains("Do not translate."))
+    test("Voxtral: verbatim transcription includes the corrected spelling as a hint") {
+        try expect(VoxtralTranscriber.instruction(language: "Dutch", names: VoxtralTranscriber.correctedWords("Warf → Worf"))
+            == "Transcribe this audio verbatim in Dutch. Output only the transcript, with punctuation. Names and terms that may occur; spell them exactly like this: Worf.")
+        try expect(VoxtralTranscriber.instruction(language: nil, names: []).contains("Do not translate."))
         try expect(VoxtralTranscriber.languageName(forCode: "nl") == "Dutch")
         try expect(VoxtralTranscriber.languageName(forCode: "en-US") == "English")
     }

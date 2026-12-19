@@ -23,8 +23,9 @@ public enum TranscriptionEngine: String, CaseIterable, Sendable {
     }
 }
 
-/// Detect the language from the opening. Leave spelling corrections to cleanup
-/// so unspoken names cannot steer the audio decoder.
+/// Transcribes recordings with Voxtral (ADR-031): the language is detected from the
+/// opening, then each ~5-minute chunk is transcribed in chat mode with the language
+/// named and the corrected words from the spelling list as a names hint.
 public enum VoxtralTranscriber {
     public struct ModelSpec: Sendable, Equatable {
         public let repo: String
@@ -145,6 +146,7 @@ public enum VoxtralTranscriber {
         if !isDownloaded(spec, config: config) { try await download(spec, config: config) }
         let samples = try VoxtralAudio.loadSamples(url: URL(fileURLWithPath: audioPath))
         guard !samples.isEmpty else { return "" }
+        let names = correctedWords(config.readCorrections())
 
         let lifecycle = NativeInferenceLifecycle.shared
         try lifecycle.beginOperation()
@@ -164,8 +166,8 @@ public enum VoxtralTranscriber {
             }
             let languageName = language.map(languageName(forCode:))
                 ?? detectLanguage(samples: samples, engine: engine, shouldStop: shouldStop)
-            Logger.transcriber.info("Voxtral transcribing in \(languageName ?? "the spoken language")")
-            let instruction = instruction(language: languageName)
+            Logger.transcriber.info("Voxtral transcribing in \(languageName ?? "the spoken language") with \(names.count) names")
+            let instruction = instruction(language: languageName, names: names)
             var parts: [String] = []
             let ranges = chunkRanges(samples, chunkSeconds: spec.chunkSeconds)
             onProgress?(0)
@@ -193,10 +195,28 @@ public enum VoxtralTranscriber {
         (try? lifecycle.checkCancellation()) != nil
     }
 
-    static func instruction(language: String?) -> String {
-        let text = language.map { "Transcribe this audio verbatim in \($0)." }
+    /// The chat instruction validated in the 2026-11-20 comparison.
+    static func instruction(language: String?, names: [String]) -> String {
+        var text = language.map { "Transcribe this audio verbatim in \($0)." }
             ?? "Transcribe this audio verbatim in the language that is spoken. Do not translate."
-        return text + " Output only the transcript, with punctuation."
+        text += " Output only the transcript, with punctuation."
+        if !names.isEmpty {
+            text += " Names and terms that may occur; spell them exactly like this: " + names.joined(separator: ", ") + "."
+        }
+        return text
+    }
+
+    /// The corrected side of each `wrong → right` line in the spelling list.
+    static func correctedWords(_ text: String?) -> [String] {
+        var seen = Set<String>()
+        return (text ?? "").split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let raw = String(line)
+            let right = raw.components(separatedBy: "→").last ?? raw
+            let word = (right.contains("->") ? right.components(separatedBy: "->").last ?? right : right)
+                .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "-*•")))
+            guard !word.isEmpty, !word.hasPrefix("#"), seen.insert(word.lowercased()).inserted else { return nil }
+            return word
+        }
     }
 
     /// Transcribes the opening without a language tag and identifies its language.

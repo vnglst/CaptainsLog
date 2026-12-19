@@ -12,17 +12,11 @@ package struct SpellingCorrection {
         spelling = line[separator.upperBound...].trimmingCharacters(in: .whitespaces)
     }
 
-    /// Select possible spellings without deciding what any occurrence means.
-    static func candidates(_ list: String?, in transcript: String) -> [String] {
+    static func suggestions(_ list: String?) -> [String] {
         guard let list else { return [] }
         return list.components(separatedBy: .newlines).compactMap { line in
             guard let pair = SpellingCorrection(line),
                   !pair.misspelling.isEmpty, !pair.spelling.isEmpty else { return nil }
-            let literal = NSRegularExpression.escapedPattern(for: pair.misspelling)
-            let pattern = #"(?<![\w-])"# + literal + #"(?![\w-])"#
-            guard transcript.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else {
-                return nil
-            }
             return "\(pair.misspelling) → \(pair.spelling)"
         }
     }

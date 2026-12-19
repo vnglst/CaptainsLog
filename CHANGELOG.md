@@ -12,7 +12,7 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
-- Voxtral transcribes without spelling hints. During cleanup, Qwen uses the surrounding text to decide when a spelling suggestion fits, so two people with similar names can stay distinct.
+- Voxtral uses preferred spellings as hints. During cleanup, Qwen considers the full spelling list and uses the surrounding text to decide when a suggestion fits, so two people with similar names can stay distinct.
 - Generated metadata no longer uses personal background information. The people list keeps only names that appear in the cleaned note.
 
 ## [0.11.0] - 2026-12-04

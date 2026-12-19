@@ -47,7 +47,7 @@ M4A and QuickTime audio (`.mov`, `.qt` and `.qta`) files in the configured `audi
 
 ### Context and categories
 
-Context contains personal background and a correction list for names and terms. The app selects suggestions whose left side occurs as a whole word or phrase in the raw transcript, ignoring case. Qwen receives the unchanged transcript, those suggestions and personal background during cleanup. It assesses each occurrence separately and is asked to preserve names when the evidence is ambiguous. Metadata generation omits that background and keeps only people named in the cleaned text. Changes save automatically and apply to future processing.
+Context contains personal background and a correction list for names and terms. Voxtral receives the preferred spellings as hints. Qwen receives the unchanged transcript, all complete spelling pairs and personal background during cleanup. It assesses each occurrence separately and is asked to preserve names when the evidence is ambiguous. Metadata generation omits that background and keeps only people named in the cleaned text. Changes save automatically and apply to future processing.
 
 Context and initial setup let you choose categories for future processing. Removing one keeps its existing folders and logs. The category menu beside search filters Logs and search results; all categories are initially selected.
 
@@ -71,7 +71,7 @@ Transcription uses Voxtral: Small (15 GB download, needs 32 GB of memory) on lar
 
 ## Processing implementation
 
-The resumable pipeline records audio, transcribes it with Voxtral through MLX (ADR-031), cleans and categorizes the text, generates a filename, and adds searchable metadata. Voxtral transcribes after recording, in chunks of about five minutes (two minutes with Mini, whose MLX memory is capped at 10 GB): it first detects the language from the opening, then transcribes each chunk in that language without spelling hints.
+The resumable pipeline records audio, transcribes it with Voxtral through MLX (ADR-031), cleans and categorizes the text, generates a filename, and adds searchable metadata. Voxtral transcribes after recording, in chunks of about five minutes (two minutes with Mini, whose MLX memory is capped at 10 GB): it first detects the language from the opening, then transcribes each chunk in that language with the preferred spellings as hints.
 
 Quit cancels active work and finalizes any recording. If a native model call cannot
 stop within two seconds, the app exits after the recording writer closes, preserving
