@@ -12,8 +12,14 @@ entry. Git links provide the complete commit history for each release.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-22
+
 - Voxtral uses preferred spellings as hints. During cleanup, Qwen considers the full spelling list and uses the surrounding text to decide when a suggestion fits, so two people with similar names can stay distinct.
 - Generated metadata no longer uses personal background information. The people list keeps only names that appear in the cleaned note.
+
+### Release
+
+- Publish the 0.11.1 app/CLI archive and matching Homebrew cask version and checksum.
 
 ## [0.11.0] - 2026-12-04
 
@@ -472,7 +478,8 @@ entry. Git links provide the complete commit history for each release.
 
 - Make release tests work on clean runners without preinstalled inference models.
 
-[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/vnglst/CaptainsLog/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/vnglst/CaptainsLog/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/vnglst/CaptainsLog/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/vnglst/CaptainsLog/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/vnglst/CaptainsLog/compare/v0.10.1...v0.10.2
