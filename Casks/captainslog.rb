@@ -1,6 +1,6 @@
 cask "captainslog" do
-  version "0.11.0"
-  sha256 "fbef7efad226b010e789bc58c2f950d586ebba287128ff3314bf1876b439bd89"
+  version "0.11.1"
+  sha256 "4976bb97e42e495aef2461e087cbd5c1d5e92d1ad9dd063e8a21f52bd857e600"
 
   url "https://github.com/vnglst/CaptainsLog/releases/download/v#{version}/CaptainsLog-#{version}.zip"
   name "Captain's Log"
